@@ -111,6 +111,22 @@ class GraphAxis : public QWidget {
   bool time_fit_updating_ = false;
 };
 
+// The value-axis grid step for a range `delta` wide drawn over `area_sy`
+// pixels: a 1-2-5-style step (a power of ten, doubled or halved) whose ticks
+// sit about `min` pixels apart.
+double EstimateValueTickStep(int area_sy, double delta, int min);
+
+// The label of a time-axis tick at `val` (seconds since the epoch) on a grid
+// of `tick_step` seconds: a local clock time, or the date for a tick that
+// starts a day.
 QString GetTimeAxisLabel(double val, double tick_step);
+
+// The label of a time cursor at `val`: the date and the clock time, at the
+// precision `tick_step` calls for.
+QString GetTimeCursorLabel(double val, double tick_step);
+
+// The first tick at or before `val` on a grid of `tick_step` seconds. Steps of
+// a minute and longer are aligned to local time.
+double AlignTimeTick(double val, double tick_step);
 
 }  // namespace views

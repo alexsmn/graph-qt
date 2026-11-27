@@ -10,6 +10,7 @@
 
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QDateTime>
 #include <QMouseEvent>
 #include <QSplitter>
 
@@ -381,5 +382,53 @@ TEST_F(GraphTest, TimeFitDisabled) {
   // With time fit disabled, the range should remain as set.
   EXPECT_EQ(graph_.horizontal_axis().range(), view_range);
 }
+
+namespace {
+
+// Seconds since the epoch of a local date and time, so the expectations hold
+// in whatever zone the test runs.
+double LocalSeconds(int year, int month, int day, int hour, int minute) {
+  return QDateTime{QDate{year, month, day}, QTime{hour, minute}}
+             .toMSecsSinceEpoch() /
+         1000.0;
+}
+
+constexpr double kHour = 60 * 60;
+
+// A 0.1-wide frequency range drew its grid at 0.009, not 0.01: log10 of a
+// step a hair under 0.01 floored to -3.
+TEST(ValueTickStepTest, ADecimalRangeGetsADecimalStep) {
+  // 49.95-50.05 over 400 px, ticks at least 30 px apart.
+  EXPECT_NEAR(EstimateValueTickStep(/*area_sy=*/400, 50.05 - 49.95,
+                                    /*min=*/30),
+              0.01, 1e-12);
+  EXPECT_NEAR(EstimateValueTickStep(/*area_sy=*/400, 20.0, /*min=*/30), 2.0,
+              1e-12);
+}
+
+TEST(TimeAxisLabelTest, AnHourTickReadsAsAClockTime) {
+  EXPECT_EQ(GetTimeAxisLabel(LocalSeconds(2026, 4, 15, 17, 0), 2 * kHour),
+            "17:00");
+}
+
+TEST(TimeAxisLabelTest, TheTickThatStartsADayReadsAsTheDate) {
+  EXPECT_EQ(GetTimeAxisLabel(LocalSeconds(2026, 4, 16, 0, 0), 2 * kHour),
+            "16.04");
+}
+
+TEST(TimeAxisLabelTest, ACursorCarriesTheDateAndTheTime) {
+  EXPECT_EQ(GetTimeCursorLabel(LocalSeconds(2026, 4, 16, 7, 2), 2 * kHour),
+            "16.04 07:02");
+}
+
+TEST(TimeAxisLabelTest, HourTicksAlignToLocalHours) {
+  const double tick = 2 * kHour;
+  const double aligned = AlignTimeTick(LocalSeconds(2026, 4, 15, 17, 40), tick);
+  EXPECT_EQ(aligned, LocalSeconds(2026, 4, 15, 16, 0));
+  EXPECT_EQ(AlignTimeTick(LocalSeconds(2026, 4, 16, 1, 0), tick),
+            LocalSeconds(2026, 4, 16, 0, 0));
+}
+
+}  // namespace
 
 }  // namespace views

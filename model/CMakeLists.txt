@@ -13,6 +13,7 @@ target_link_libraries(graph_qt_model
 
 # Unit tests.
 add_executable(graph_qt_model_unittests
+  graph_data_source_unittest.cpp
   graph_range_unittest.cpp
 )
 target_link_libraries(graph_qt_model_unittests PRIVATE GTest::gtest_main graph_qt_model)

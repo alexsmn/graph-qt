@@ -23,22 +23,6 @@ static const int kLabelHeight = 20;
 // starts 5 px in, so the strip stays clear of it.
 static const int kCurrentValueStripWidth = 3;
 
-double EstimateValueTickStep(int area_sy, double delta, int min) {
-  if (area_sy <= 0) {
-    return 1.0;
-  }
-  double step = delta / 10.0;
-  double f = pow(10.0, floor(log10(step)));
-  step = floor(step / f) * f;
-  while (step * 2.0 * area_sy / delta < min) {
-    step *= 2.0;
-  }
-  while (step / 2.0 * area_sy / delta > min) {
-    step /= 2.0;
-  }
-  return step;
-}
-
 double EstimateTimeTickStep(double scale, int min) {
   assert(scale >= 0.0);
   static const double times[] = {
@@ -76,26 +60,82 @@ void Inset(QRect& rect, int left, int top, int right, int bottom) {
 
 }  // namespace
 
+namespace {
+
+constexpr double kSecondStep = 1.0;
+constexpr double kMinuteStep = 60 * kSecondStep;
+constexpr double kHourStep = 60 * kMinuteStep;
+constexpr double kDayStep = 24 * kHourStep;
+
+QDateTime ToLocalDateTime(double val) {
+  return QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(val * 1000));
+}
+
+}  // namespace
+
+double EstimateValueTickStep(int area_sy, double delta, int min) {
+  if (area_sy <= 0) {
+    return 1.0;
+  }
+  double step = delta / 10.0;
+  // The epsilons absorb binary rounding: a 0.1-wide range gives a step a hair
+  // under 0.01, whose log10 floors to -3, and the grid came out at 0.009 —
+  // ticks at 49.959, 49.968, … that no format could label sensibly.
+  constexpr double kEpsilon = 1e-9;
+  double f = pow(10.0, floor(log10(step) + kEpsilon));
+  step = floor(step / f + kEpsilon) * f;
+  while (step * 2.0 * area_sy / delta < min) {
+    step *= 2.0;
+  }
+  while (step / 2.0 * area_sy / delta > min) {
+    step /= 2.0;
+  }
+  return step;
+}
+
 QString GetTimeAxisLabel(double val, double tick_step) {
-  static const double kSecondStep = 1.0;
-  static const double kMinuteStep = 60 * kSecondStep;
-  static const double kHourStep = 60 * kMinuteStep;
-  static const double kDayStep = 24 * kHourStep;
+  const QDateTime date_time = ToLocalDateTime(val);
 
-  auto date_time =
-      QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(val * 1000));
-
+  // A tick is a moment, so it reads as a clock time. The date takes the place
+  // of the tick that starts a day: «15-17:00» (day 15, 17:00) read like the
+  // range 15:00-17:00. Fixed day.month order, not QDateTime's C-locale «16
+  // Apr».
+  const bool starts_day = date_time.time() == QTime{0, 0};
   if (tick_step >= kDayStep) {
-    return date_time.toString("d MMM");
-  } else if (tick_step >= kHourStep) {
-    return date_time.toString("d-hh:mm");
+    return date_time.toString("dd.MM");
   } else if (tick_step >= kMinuteStep) {
-    return date_time.toString("h:mm");
+    return starts_day ? date_time.toString("dd.MM")
+                      : date_time.toString("hh:mm");
   } else if (tick_step >= kSecondStep) {
-    return date_time.toString("h:mm:ss");
+    return starts_day ? date_time.toString("dd.MM")
+                      : date_time.toString("hh:mm:ss");
   } else {
     return date_time.toString("m:ss.zzz");
   }
+}
+
+QString GetTimeCursorLabel(double val, double tick_step) {
+  // A cursor names one moment, alone on the axis, so it carries the date too.
+  const QDateTime date_time = ToLocalDateTime(val);
+  if (tick_step >= kMinuteStep) {
+    return date_time.toString("dd.MM hh:mm");
+  } else if (tick_step >= kSecondStep) {
+    return date_time.toString("dd.MM hh:mm:ss");
+  } else {
+    return date_time.toString("hh:mm:ss.zzz");
+  }
+}
+
+double AlignTimeTick(double val, double tick_step) {
+  // Steps of a minute and up are aligned in local time, so hour ticks fall on
+  // the hours an operator counts from — and on local midnight, where the date
+  // label goes. Aligning in UTC put a two-hour grid on odd local hours east of
+  // Greenwich, and no tick ever landed on midnight.
+  if (tick_step < kMinuteStep) {
+    return val - fmod(val, tick_step);
+  }
+  const double offset = ToLocalDateTime(val).offsetFromUtc();
+  return val - fmod(val + offset, tick_step);
 }
 
 // GraphAxis
@@ -125,7 +165,9 @@ void GraphAxis::GetTickValues(double& first_value, double& last_value) const {
   int last_pos = is_vertical_ ? 0 : width();
 
   first_value = ConvertScreenToValue(first_pos);
-  first_value = first_value - fmod(first_value, tick_step_);
+  first_value = range_.kind() == GraphRange::TIME
+                    ? AlignTimeTick(first_value, tick_step_)
+                    : first_value - fmod(first_value, tick_step_);
 
   last_value = ConvertScreenToValue(last_pos);
 }
@@ -294,7 +336,7 @@ QString GraphAxis::GetLabelForValue(double value) const {
   if (is_vertical_) {
     GraphLine* line = plot_->primary_line();
     return line && line->data_source()
-               ? line->data_source()->GetYAxisLabel(value)
+               ? line->data_source()->GetYAxisTickLabel(value, tick_step_)
                : QString();
 
   } else {

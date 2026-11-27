@@ -293,6 +293,10 @@ void Graph::UpdateVerticalAutoRanges() {
 
 QString Graph::GetCursorLabel(const GraphCursor& cursor) const {
   if (!cursor.axis_->is_vertical()) {
+    if (horizontal_axis_->range().kind() == GraphRange::TIME) {
+      return GetTimeCursorLabel(cursor.position_,
+                                horizontal_axis_->tick_step());
+    }
     return GetXAxisLabel(cursor.position_);
   } else {
     GraphLine* line = cursor.axis_->plot()->primary_line();
