@@ -64,6 +64,11 @@ void GraphPlot::AddLine(GraphLine& line) {
   line.plot_ = this;
   lines_.push_back(&line);
 
+  // The line may bring a range set before it had an axis to pass it to.
+  if (!line.vertical_range().empty()) {
+    vertical_axis().UpdateRange();
+  }
+
   update();
   vertical_axis().update();
 }

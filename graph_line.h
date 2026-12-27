@@ -45,13 +45,23 @@ class GraphLine : protected GraphDataSource::Observer {
   // period laid over the shown one. Bad points stay dotted either way.
   bool dashed() const { return (flags_ & DASHED) != 0; }
 
-  void set_auto_range(bool auto_range) { set_flag(AUTO_RANGE, auto_range); }
+  // Whether the vertical range follows the visible points rather than the data
+  // source's GetVerticalRange(). Turning it on drops a range set with
+  // SetVerticalRange().
+  void set_auto_range(bool auto_range) {
+    set_flag(AUTO_RANGE, auto_range);
+    if (auto_range) {
+      explicit_vertical_range_ = false;
+    }
+  }
   void set_dots_shown(bool shown) { set_flag(SHOW_DOTS, shown); }
   void set_stepped(bool stepped) { set_flag(STEPPED, stepped); }
   void set_smooth(bool smooth) { set_flag(SMOOTH, smooth); }
   void set_dashed(bool dashed) { set_flag(DASHED, dashed); }
 
   const GraphRange& vertical_range() const { return vertical_range_; }
+  // Turns auto range off and keeps `range`, whatever the data source reports,
+  // until the next SetVerticalRange() or set_auto_range(true).
   void SetVerticalRange(const GraphRange& range);
 
   GraphRange GetHorizontalRange() const;
@@ -59,7 +69,9 @@ class GraphLine : protected GraphDataSource::Observer {
   double current_value() const { return current_value_; }
 
   // Shrinks the horizontal range by advancing the `low_` bound, so only the
-  // `kMaxPoints` amount of points is displayed.
+  // `kMaxPoints` amount of points is displayed. Leaves the range alone when no
+  // bound achieves that, as with a data source that ignores the range it is
+  // asked for.
   void AdjustHorizontalRange(GraphRange& range) const;
 
   double XToValue(int x) const;
@@ -131,6 +143,9 @@ class GraphLine : protected GraphDataSource::Observer {
   GraphDataSource* data_source_ = nullptr;
 
   GraphRange vertical_range_;
+  // `vertical_range_` was set by SetVerticalRange(), so data source updates
+  // must not replace it.
+  bool explicit_vertical_range_ = false;
 
   double current_value_ = kGraphUnknownValue;
 

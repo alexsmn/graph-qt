@@ -13,6 +13,13 @@
 #include <QDateTime>
 #include <QMouseEvent>
 #include <QSplitter>
+#include <algorithm>
+#include <iterator>
+#include <memory>
+#include <numeric>
+#include <span>
+#include <stdexcept>
+#include <vector>
 
 using namespace ::testing;
 
@@ -30,7 +37,10 @@ class TestGraphController final : public Graph::Controller {
  public:
   void OnGraphActivated() override { ++activation_count; }
 
+  void OnGraphSelectPane() override { ++selection_count; }
+
   int activation_count = 0;
+  int selection_count = 0;
 };
 
 TEST_F(GraphTest, AddPane) {
@@ -303,10 +313,10 @@ TEST_F(GraphTest, DeleteCursor) {
 
   EXPECT_EQ(graph_.horizontal_axis().cursors().size(), 2u);
 
-  graph_.DeleteCursor(graph_.horizontal_axis().cursors()[0]);
+  graph_.DeleteCursor(graph_.horizontal_axis().cursors().front());
 
   EXPECT_EQ(graph_.horizontal_axis().cursors().size(), 1u);
-  EXPECT_EQ(graph_.horizontal_axis().cursors()[0].position_, 600.0);
+  EXPECT_EQ(graph_.horizontal_axis().cursors().front().position_, 600.0);
 }
 
 TEST_F(GraphTest, AxisContextMenuEventPropagatesWithoutSelectedCursor) {
@@ -394,6 +404,264 @@ double LocalSeconds(int year, int month, int day, int hour, int minute) {
 }
 
 constexpr double kHour = 60 * 60;
+
+// Points at given x positions, y equal to x. A search that keeps asking for
+// ranges fails the test by throwing instead of hanging the suite.
+class RangedDataSource : public GraphDataSource {
+ public:
+  explicit RangedDataSource(std::vector<double> xs) {
+    for (double x : xs) {
+      points_.emplace_back(x, x);
+    }
+  }
+
+  // Makes EnumPoints() return every point whatever range it is asked for.
+  void IgnoreRange() { ignore_range_ = true; }
+
+  void SetSourceVerticalRange(const GraphRange& range) {
+    vertical_range_ = range;
+  }
+
+  void NotifyHistoryChanged() { observer_->OnDataSourceHistoryChanged(); }
+
+  size_t CountPoints(const GraphRange& range) {
+    return EnumPoints(range.low(), range.high(), false, false)->GetCount();
+  }
+
+  std::unique_ptr<PointEnumerator> EnumPoints(
+      double from,
+      double to,
+      bool include_left_bound,
+      bool include_right_bound) override {
+    if (++enum_count_ > 5000) {
+      throw std::runtime_error{"EnumPoints() is called endlessly"};
+    }
+    std::span<const GraphPoint> points{points_};
+    if (!ignore_range_) {
+      auto first = std::ranges::lower_bound(points_, from, {}, &GraphPoint::x);
+      auto last = std::ranges::upper_bound(points_, to, {}, &GraphPoint::x);
+      points = first < last ? std::span<const GraphPoint>{first, last}
+                            : std::span<const GraphPoint>{};
+    }
+    return std::make_unique<TestPointEnumerator>(points);
+  }
+
+  GraphRange GetVerticalRange() const override { return vertical_range_; }
+
+ private:
+  std::vector<GraphPoint> points_;
+  GraphRange vertical_range_;
+  bool ignore_range_ = false;
+  int enum_count_ = 0;
+};
+
+// `count` positions: 0, 1, 2, ...
+std::vector<double> Sequence(int count) {
+  std::vector<double> xs(count);
+  std::iota(xs.begin(), xs.end(), 0.0);
+  return xs;
+}
+
+// The point limit GraphLine::AdjustHorizontalRange() applies.
+constexpr size_t kMaxPoints = 10000;
+
+GraphRange AdjustRange(RangedDataSource& data_source, GraphRange range) {
+  GraphLine line;
+  line.SetDataSource(&data_source);
+  line.AdjustHorizontalRange(range);
+  return range;
+}
+
+TEST(AdjustHorizontalRangeTest, KeepsTheLatestPointsWithinTheLimit) {
+  RangedDataSource data_source{Sequence(20000)};
+  const GraphRange range = AdjustRange(data_source, {0, 19999});
+
+  EXPECT_EQ(range.high(), 19999);
+  EXPECT_LE(data_source.CountPoints(range), kMaxPoints);
+  EXPECT_GE(data_source.CountPoints(range), kMaxPoints * 95 / 100);
+}
+
+TEST(AdjustHorizontalRangeTest, KeepsTheRangeOfASourceThatIgnoresIt) {
+  RangedDataSource data_source{Sequence(20000)};
+  data_source.IgnoreRange();
+
+  EXPECT_EQ(AdjustRange(data_source, {0, 19999}), GraphRange(0, 19999));
+}
+
+// 2000 points at x = 1000: no low bound leaves between 9500 and 10000 points.
+TEST(AdjustHorizontalRangeTest, StartsAfterPointsWithTheSameX) {
+  std::vector<double> xs = Sequence(12000);
+  std::fill(xs.begin() + 1000, xs.begin() + 3000, 1000.0);
+  RangedDataSource data_source{xs};
+  const GraphRange range = AdjustRange(data_source, {0, 11999});
+
+  EXPECT_EQ(range.high(), 11999);
+  EXPECT_EQ(data_source.CountPoints(range), 9000u);
+}
+
+// No low bound shows any points and stays within the limit, so the range must
+// not collapse onto its high bound or onto an empty stretch.
+TEST(AdjustHorizontalRangeTest, KeepsTheRangeWhenAllPointsShareOneX) {
+  for (double x : {5.0, 10.0}) {
+    RangedDataSource data_source{std::vector<double>(20000, x)};
+    EXPECT_EQ(AdjustRange(data_source, {0, 10}), GraphRange(0, 10));
+  }
+}
+
+TEST_F(GraphTest, SetRangeWithALineWithoutADataSource) {
+  graph_.AddPane()->plot().AddLine();
+
+  const GraphRange range{100.0, 200.0};
+  graph_.horizontal_axis().SetRange(range);
+
+  EXPECT_EQ(graph_.horizontal_axis().range(), range);
+}
+
+// The point limit is about time; it used to cut the value axis as well.
+TEST(GraphAxisTest, ThePointLimitDoesNotApplyToTheVerticalAxis) {
+  RangedDataSource data_source{Sequence(20000)};
+  Graph graph;
+  GraphPane* pane = graph.AddPane();
+  pane->plot().AddLine(data_source);
+
+  const GraphRange range{0, 19999};
+  graph.horizontal_axis().SetRange(range);
+  pane->vertical_axis().SetRange(range);
+
+  EXPECT_EQ(pane->vertical_axis().range(), range);
+  EXPECT_GT(graph.horizontal_axis().range().low(), 0);
+}
+
+TEST(GraphLineTest, AnExplicitVerticalRangeOutlivesAHistoryChange) {
+  RangedDataSource data_source{Sequence(10)};
+  data_source.SetSourceVerticalRange({0, 10});
+  Graph graph;
+  GraphPane* pane = graph.AddPane();
+  GraphLine* line = pane->plot().AddLine(data_source);
+
+  line->SetVerticalRange({-5, 5});
+  data_source.NotifyHistoryChanged();
+
+  EXPECT_EQ(line->vertical_range(), GraphRange(-5, 5));
+  EXPECT_EQ(pane->vertical_axis().range(), GraphRange(-5, 5));
+}
+
+TEST(GraphLineTest, AnExplicitVerticalRangeSetBeforeAddLineReachesTheAxis) {
+  RangedDataSource data_source{Sequence(10)};
+  data_source.SetSourceVerticalRange({0, 10});
+  Graph graph;
+  GraphPane* pane = graph.AddPane();
+
+  auto* line = new GraphLine;
+  line->SetVerticalRange({-5, 5});
+  pane->plot().AddLine(*line);
+  line->SetDataSource(&data_source);
+
+  EXPECT_EQ(pane->vertical_axis().range(), GraphRange(-5, 5));
+}
+
+TEST(GraphLineTest, WithoutAnExplicitRangeTheSourceRangeIsUsed) {
+  RangedDataSource data_source{Sequence(10)};
+  data_source.SetSourceVerticalRange({0, 10});
+  Graph graph;
+  GraphLine* line = graph.AddPane()->plot().AddLine(data_source);
+
+  line->set_auto_range(false);
+  data_source.NotifyHistoryChanged();
+  EXPECT_EQ(line->vertical_range(), GraphRange(0, 10));
+
+  data_source.SetSourceVerticalRange({0, 20});
+  data_source.NotifyHistoryChanged();
+  EXPECT_EQ(line->vertical_range(), GraphRange(0, 20));
+}
+
+TEST(GraphLineTest, AutoRangeReplacesAnExplicitVerticalRange) {
+  RangedDataSource data_source{Sequence(10)};
+  data_source.SetSourceVerticalRange({0, 10});
+  Graph graph;
+  GraphLine* line = graph.AddPane()->plot().AddLine(data_source);
+
+  line->SetVerticalRange({-5, 5});
+  line->set_auto_range(true);
+  data_source.NotifyHistoryChanged();
+  EXPECT_NE(line->vertical_range(), GraphRange(-5, 5));
+
+  line->set_auto_range(false);
+  data_source.NotifyHistoryChanged();
+  EXPECT_EQ(line->vertical_range(), GraphRange(0, 10));
+}
+
+TEST_F(GraphTest, DeleteAllPanesClearsTheSelectedPane) {
+  graph_.AddPane();
+  graph_.SelectPane(graph_.AddPane());
+
+  graph_.DeleteAllPanes();
+
+  EXPECT_EQ(graph_.selected_pane(), nullptr);
+}
+
+TEST(GraphDestructionTest, DoesNotCallTheController) {
+  TestGraphController controller;
+  {
+    Graph graph;
+    graph.set_controller(&controller);
+    graph.SelectPane(graph.AddPane());
+    controller.selection_count = 0;
+  }
+  EXPECT_EQ(controller.selection_count, 0);
+}
+
+// Whether `cursor` is one of the cursors `axis` holds now.
+bool HoldsCursor(const GraphAxis& axis, const GraphCursor* cursor) {
+  return std::ranges::any_of(
+      axis.cursors(), [&](const GraphCursor& c) { return &c == cursor; });
+}
+
+TEST_F(GraphTest, AddingCursorsKeepsTheSelectedOne) {
+  GraphAxis& axis = graph_.horizontal_axis();
+  graph_.SelectCursor(&axis.AddCursor(1.0));
+
+  for (int i = 0; i < 100; ++i) {
+    axis.AddCursor(100.0 + i);
+  }
+
+  ASSERT_TRUE(HoldsCursor(axis, graph_.selected_cursor()));
+  EXPECT_EQ(graph_.selected_cursor()->position_, 1.0);
+}
+
+TEST_F(GraphTest, DeletingAnEarlierCursorKeepsTheSelectedOne) {
+  GraphAxis& axis = graph_.horizontal_axis();
+  axis.AddCursor(1.0);
+  axis.AddCursor(2.0);
+  axis.AddCursor(3.0);
+  graph_.SelectCursor(&*std::next(axis.cursors().begin()));
+
+  graph_.DeleteCursor(axis.cursors().front());
+
+  ASSERT_TRUE(HoldsCursor(axis, graph_.selected_cursor()));
+  EXPECT_EQ(graph_.selected_cursor()->position_, 2.0);
+}
+
+TEST_F(GraphTest, DeletingTheSelectedCursorThroughItsAxisDeselectsIt) {
+  GraphAxis& axis = graph_.horizontal_axis();
+  graph_.SelectCursor(&axis.AddCursor(1.0));
+
+  axis.DeleteCursor(axis.cursors().front());
+
+  EXPECT_EQ(graph_.selected_cursor(), nullptr);
+}
+
+TEST_F(GraphTest, DeletingAPaneDeselectsItsCursor) {
+  GraphPane* pane = graph_.AddPane();
+  graph_.SelectCursor(&pane->vertical_axis().AddCursor(1.0));
+  graph_.DeletePane(*pane);
+  EXPECT_EQ(graph_.selected_cursor(), nullptr);
+
+  pane = graph_.AddPane();
+  graph_.SelectCursor(&pane->vertical_axis().AddCursor(1.0));
+  graph_.DeleteAllPanes();
+  EXPECT_EQ(graph_.selected_cursor(), nullptr);
+}
 
 // A 0.1-wide frequency range drew its grid at 0.009, not 0.01: log10 of a
 // step a hair under 0.01 floored to -3.

@@ -64,7 +64,7 @@ class GraphPlot : public QWidget {
   void set_zooming(bool zooming) { zooming_ = zooming; }
 
   // Cursors.
-  using Cursors = std::vector<GraphCursor>;
+  using Cursors = std::list<GraphCursor>;
   void InvalidateCursor(const GraphCursor& cursor);
 
   // Focusing.

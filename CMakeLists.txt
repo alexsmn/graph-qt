@@ -49,8 +49,54 @@ endfunction()
 cmake_language(DEFER DIRECTORY ${graph_qt_SOURCE_DIR} CALL
   _graph_qt_forbid_directory_include_dirs)
 
-enable_testing()
-find_package(GTest REQUIRED)
+# On for a build of this product itself and for the SCADA products, which
+# splice it in through FindGraphQt.cmake and run its suite. Off for any other
+# project that calls add_subdirectory(): it then needs no GoogleTest, and its
+# ctest does not list test executables it never builds.
+option(GRAPH_QT_BUILD_TESTS "Build the graph_qt unit tests (needs GoogleTest)"
+  ${PROJECT_IS_TOP_LEVEL})
+if(GRAPH_QT_BUILD_TESTS)
+  enable_testing()
+  find_package(GTest REQUIRED)
+endif()
+
+# The headers are included as "graph_qt/<header>", and the directory this
+# product is checked out into may have any other name: a plain `git clone` of
+# the public repository makes it graph-qt. So the include root is generated: a
+# graph_qt/ of one-line headers, each including the real one. Forwarding
+# headers rather than a symlink, which Windows does not let every user create.
+set(GRAPH_QT_INCLUDE_ROOT "${CMAKE_CURRENT_BINARY_DIR}/include")
+foreach(_graph_qt_header IN ITEMS
+    graph.h
+    graph_axis.h
+    graph_cursor.h
+    graph_line.h
+    graph_pane.h
+    graph_plot.h
+    graph_time_helper.h
+    graph_widget.h
+    horizontal_scroll_bar_controller.h
+    model/graph_data_source.h
+    model/graph_range.h
+    model/graph_types.h
+    test/test_data_source.h)
+  # Written as is: file(CONFIGURE) would expand an @...@ in the path. Only when
+  # the text differs, so that a reconfigure rebuilds nothing.
+  set(_graph_qt_forward "${GRAPH_QT_INCLUDE_ROOT}/graph_qt/${_graph_qt_header}")
+  set(_graph_qt_text
+    "#pragma once\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/${_graph_qt_header}\"\n")
+  set(_graph_qt_old_text "")
+  if(EXISTS "${_graph_qt_forward}")
+    file(READ "${_graph_qt_forward}" _graph_qt_old_text)
+  endif()
+  if(NOT "${_graph_qt_old_text}" STREQUAL "${_graph_qt_text}")
+    file(WRITE "${_graph_qt_forward}" "${_graph_qt_text}")
+  endif()
+endforeach()
+unset(_graph_qt_header)
+unset(_graph_qt_forward)
+unset(_graph_qt_text)
+unset(_graph_qt_old_text)
 
 add_subdirectory(model)
 
@@ -79,26 +125,28 @@ target_link_libraries(graph_qt
   graph_qt_model
 )
 
-target_include_directories(graph_qt PUBLIC "..")
+target_include_directories(graph_qt PUBLIC "${GRAPH_QT_INCLUDE_ROOT}")
 
 set_property(TARGET graph_qt PROPERTY AUTOMOC ON)
 
-# Unit tests.
-add_executable(graph_qt_unittests
-  graph_rendering_unittest.cpp
-  graph_unittest.cpp
-  test/unittest_main.cpp
-  # The shared golden-image helper's own test, from the build kit. One copy,
-  # compiled by every product that uses the header, so each still verifies it
-  # in its own build. Named by absolute path because the kit is at the tree
-  # root in the monorepo and at this product's root in an export.
-  "${SCADA_BUILD_SUPPORT_DIR}/scada_qt_golden_image_unittest.cpp"
-)
-target_link_libraries(graph_qt_unittests PRIVATE GTest::gmock graph_qt)
-target_include_directories(graph_qt_unittests PRIVATE "${SCADA_BUILD_SUPPORT_DIR}")
-add_test(NAME graph_qt_unittests COMMAND graph_qt_unittests
-  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-)
+if(GRAPH_QT_BUILD_TESTS)
+  # Unit tests.
+  add_executable(graph_qt_unittests
+    graph_rendering_unittest.cpp
+    graph_unittest.cpp
+    test/unittest_main.cpp
+    # The shared golden-image helper's own test, from the build kit. One copy,
+    # compiled by every product that uses the header, so each still verifies it
+    # in its own build. Named by absolute path because the kit is at the tree
+    # root in the monorepo and at this product's root in an export.
+    "${SCADA_BUILD_SUPPORT_DIR}/scada_qt_golden_image_unittest.cpp"
+  )
+  target_link_libraries(graph_qt_unittests PRIVATE GTest::gmock graph_qt)
+  target_include_directories(graph_qt_unittests PRIVATE "${SCADA_BUILD_SUPPORT_DIR}")
+  add_test(NAME graph_qt_unittests COMMAND graph_qt_unittests
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  )
+endif()
 
 add_subdirectory(app)
 
@@ -108,4 +156,6 @@ add_subdirectory(app)
 # `QT_QPA_PLATFORM=offscreen` works for a standalone ctest run. Neither was
 # true until 2026-09-20 -- see the same comment in view_manager_qt, and
 # backlog 808.
-scada_qt_import_offscreen_platform_into_tests()
+if(GRAPH_QT_BUILD_TESTS)
+  scada_qt_import_offscreen_platform_into_tests()
+endif()

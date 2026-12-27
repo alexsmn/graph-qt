@@ -52,6 +52,19 @@ On Windows, run from a Visual Studio Developer Command Prompt so `cl.exe` is on
 `PATH`, or set the MSVC search paths in `.scada-local.cmake`; see
 `build-support/README.md`.
 
+## Use in your own project
+
+```cmake
+find_package(Qt6 COMPONENTS Widgets REQUIRED)
+add_subdirectory(third_party/graph-qt)
+target_link_libraries(my_app PRIVATE graph_qt)
+```
+
+The directory may have any name; the headers are always included as
+`"graph_qt/graph.h"`. The library needs C++20 or later. The unit tests, and
+with them GoogleTest, are off in this mode; `-DGRAPH_QT_BUILD_TESTS=ON` turns
+them on.
+
 ## Static Analysis (clang-tidy)
 
 The project includes a `.clang-tidy` configuration for static analysis. Use the clang-tidy bundled with Visual Studio.

@@ -5,7 +5,7 @@
 
 #include <QWidget>
 
-#include <vector>
+#include <list>
 
 namespace views {
 
@@ -47,7 +47,9 @@ class GraphAxis : public QWidget {
   double tick_step() const { return tick_step_; }
   void GetTickValues(double& first_value, double& last_value) const;
 
-  using Cursors = std::vector<GraphCursor>;
+  // A list, because Graph::selected_cursor() and callers of AddCursor() keep
+  // pointers to the elements while other cursors come and go.
+  using Cursors = std::list<GraphCursor>;
   const Cursors& cursors() const { return cursors_; }
   const GraphCursor& AddCursor(double position);
   void DeleteCursor(const GraphCursor& cursor);

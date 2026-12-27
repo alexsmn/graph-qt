@@ -9,12 +9,18 @@
 #include <QPainter>
 #include <algorithm>
 #include <cfloat>
+#include <numeric>
+#include <optional>
 
 namespace views {
 
 namespace {
 // Correlates to the screen resolution.
 const size_t kMaxPoints = 10000;
+
+// Halvings after which the search for a low bound gives up. Double precision
+// runs out sooner for any realistic range; this bounds a range around zero.
+const int kMaxSearchSteps = 100;
 }  // namespace
 
 template <typename T>
@@ -272,39 +278,60 @@ bool GraphLine::GetNearestPoint(const QPoint& screen_point,
 
 void GraphLine::SetVerticalRange(const GraphRange& range) {
   set_auto_range(false);
+  explicit_vertical_range_ = true;
   SetVerticalRangeHelper(range);
 }
 
 void GraphLine::AdjustHorizontalRange(GraphRange& range) const {
-  {
-    auto points =
-        data_source_->EnumPoints(range.low(), range.high(), false, false);
-    if (!points || points->GetCount() <= kMaxPoints) {
-      return;
-    }
+  if (!data_source_) {
+    return;
   }
 
-  // Binary search for low bound to keep kMaxPoints points.
+  auto count_points_from = [&](double low) -> size_t {
+    auto points = data_source_->EnumPoints(low, range.high_, false, false);
+    return points ? points->GetCount() : 0;
+  };
+
+  if (count_points_from(range.low_) <= kMaxPoints) {
+    return;
+  }
+
+  // Binary search for the lowest bound that keeps at most kMaxPoints points.
+  // The count need not come close to the limit: it jumps where many points
+  // share one x, and never changes for a source that ignores the range. So the
+  // search also ends when there is nothing left to halve.
 
   double min = range.low_;
   double max = range.high_;
+  std::optional<double> best_low;
 
-  for (;;) {
-    double value = (min + max) / 2;
-    auto points = data_source_->EnumPoints(value, range.high_, false, false);
-    auto count = points ? points->GetCount() : 0;
+  for (int step = 0; step < kMaxSearchSteps; ++step) {
+    const double value = std::midpoint(min, max);
+    if (!(value > min && value < max)) {
+      break;
+    }
+
+    const size_t count = count_points_from(value);
+    if (count > kMaxPoints) {
+      min = value;
+      continue;
+    }
+
+    max = value;
+    if (count > 0) {
+      best_low = value;
+    }
 
     // Allow 5% error.
-    if (count <= kMaxPoints && kMaxPoints - count <= kMaxPoints / 20) {
-      range.low_ = value;
-      return;
+    if (kMaxPoints - count <= kMaxPoints / 20) {
+      break;
     }
+  }
 
-    if (count < kMaxPoints) {
-      max = value;
-    } else {
-      min = value;
-    }
+  // Without a bound that shows any points within the limit, too many points
+  // are better than none.
+  if (best_low) {
+    range.low_ = *best_low;
   }
 }
 
@@ -355,6 +382,10 @@ void GraphLine::UpdateHorizontalRange() {
 }
 
 void GraphLine::UpdateVerticalRange() {
+  if (explicit_vertical_range_) {
+    return;
+  }
+
   SetVerticalRangeHelper(auto_range()   ? CalculateVerticalAutoRange()
                          : data_source_ ? data_source_->GetVerticalRange()
                                         : GraphRange{});

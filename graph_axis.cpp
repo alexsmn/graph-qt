@@ -274,6 +274,9 @@ const GraphCursor& GraphAxis::AddCursor(double position) {
 void GraphAxis::DeleteCursor(const GraphCursor& cursor) {
   for (Cursors::iterator i = cursors_.begin(); i != cursors_.end(); ++i) {
     if (&*i == &cursor) {
+      if (graph_->selected_cursor_ == &cursor) {
+        graph_->SelectCursor(nullptr);
+      }
       cursors_.erase(i);
       return;
     }
@@ -552,7 +555,9 @@ void GraphAxis::SetRange(const GraphRange& range) {
   }
 
   auto adjusted_range = range;
-  graph_->AdjustTimeRange(adjusted_range);
+  if (!is_vertical_) {
+    graph_->AdjustTimeRange(adjusted_range);
+  }
 
   if (range_ == adjusted_range) {
     return;

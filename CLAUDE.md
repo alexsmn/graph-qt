@@ -172,6 +172,16 @@ one exists because a drifted-from version destroyed two tracked baselines.
 
 Do not use `file(GLOB ...)` in CMakeLists.txt. List source files explicitly to ensure proper rebuild detection when files are added or removed.
 
+**A new header goes in two lists in the root `CMakeLists.txt`**: the library's
+sources and the loop that generates `<build>/include/graph_qt/`. That generated
+directory is the only include root, so that `"graph_qt/<header>"` resolves
+whatever the checkout directory is called (the public clone is `graph-qt`).
+
+**`GRAPH_QT_BUILD_TESTS`** is on for a standalone build, and
+`FindGraphQt.cmake` turns it on for the SCADA products that splice this one in.
+It is off for any other project that calls `add_subdirectory()`, which then
+needs no GoogleTest.
+
 ### The tests run offscreen on macOS
 
 `test/unittest_main.cpp` calls `scada::qt_test::DefaultToOffscreenPlatform()`

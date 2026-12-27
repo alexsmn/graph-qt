@@ -106,6 +106,9 @@ Graph::Graph(QWidget* parent) : QFrame{parent} {
 }
 
 Graph::~Graph() {
+  // Deselecting the panes notifies the controller, which must not be called
+  // back while the graph is being destroyed.
+  controller_ = nullptr;
   DeleteAllPanes();
 }
 
@@ -163,6 +166,11 @@ void Graph::DeletePane(GraphPane& pane) {
 
   if (&pane == selected_pane_) {
     SelectPane(nullptr);
+  }
+
+  // The pane's vertical axis owns its cursors.
+  if (selected_cursor_ && selected_cursor_->axis_ == &pane.vertical_axis()) {
+    SelectCursor(nullptr);
   }
 
   // delete pane from chart
@@ -381,10 +389,9 @@ void Graph::InstallActivationFilter(QWidget& widget) {
 }
 
 void Graph::DeleteAllPanes() {
-  for (auto i = panes_.begin(); i != panes_.end(); i++) {
-    delete *i;
+  while (!panes_.empty()) {
+    DeletePane(*panes_.back());
   }
-  panes_.clear();
 }
 
 void Graph::Zoom(GraphPane& pane,
