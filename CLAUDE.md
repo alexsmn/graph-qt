@@ -28,14 +28,14 @@ That model predates the graft into the superproject; none of those remotes
 exists in this checkout. The GitHub repository is written only by
 `tools/export/export.py --publish`, never pushed to by hand.
 
-graph_qt has no workflow of its own: `.github/workflows/ci.yml` was deleted on
-2026-07-26. Its tests do run in CI, though — the Qt client's workflow checks
-this product out as a sibling and runs its suite on Windows, Ubuntu and macOS,
-which is how its Linux golden images were recorded (see below). The deleted
-workflow ran 8 times on GitHub and **every run failed**, each after roughly
-1h40m, still installing Qt 5.15.2 long after the build moved to Qt6. Run local
-`ctest` before asking for a commit; the client's CI sees a change only after
-the next export.
+CI (`.github/workflows/ci.yml`) runs on the published export, on every push:
+the `ninja`, `release` and `test-release` presets on Windows MSVC, Ubuntu GCC
+and macOS AppleClang, with vcpkg pinned to the commit the monorepo uses. The
+aui and Qt client workflows also run this suite, as a sibling checkout, but
+against a Qt with qtbase's default features; this product's own manifest turns
+those off, so its Linux tests run on the `offscreen` platform rather than
+under Xvfb. All of them see a change only after the next export, so run local
+`ctest` before asking for a commit.
 
 A change here needs no pointer bump and no second step: `graph_qt` is a plain
 tree in the `scada` superproject, so committing it *is* publishing it to
@@ -141,6 +141,13 @@ and copy it over. Re-recorded that way on 2026-11-08, when the vcpkg bump to
 Qt 6.11.2 changed Linux text rasterization by 1.7k–13.8k pixels per image
 with every line, fill and layout unchanged (scada-client run 42506651766);
 Windows and macOS were unaffected.
+
+**`multiple_panes.png` of both Windows sets is out of date (2026-12-27).** Its
+date labels read `15 Nov`; the axis has drawn `15.11` since 2026-11-27. The
+Linux one was re-recorded in an Ubuntu 24.04 container, where only the label
+row differed. CI's Windows leg fails on this image until
+`testdata/windows-offscreen/` is re-recorded from the `goldens-windows-latest`
+artifact of that run. The top-level set needs a native Windows run.
 
 **The test regenerates a golden only when it is missing.** A golden that
 is present but does not decode — truncated, corrupt, or a build without the PNG
