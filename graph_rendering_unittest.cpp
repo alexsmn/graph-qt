@@ -310,6 +310,63 @@ TEST_F(GraphRenderingTest, NeutralCurrentValueBadgeKeepsAStripOfLineColour) {
   graph.DeleteAllPanes();
 }
 
+// Three points at one height; the test sets what follows each.
+class FlatDataSource : public TestDataSource {
+ public:
+  FlatDataSource() {
+    points_ = {{0, 5}, {50, 5}, {100, 5}};
+    for (GraphPoint& point : points_)
+      point.good = true;
+  }
+
+  GraphPoint& point(int index) { return points_[index]; }
+};
+
+// Pixels of the line's colour in the left and right halves of the plot.
+std::pair<int, int> CountLinePixels(FlatDataSource& data_source) {
+  Graph graph;
+  auto* pane = graph.AddPane();
+  auto* line = pane->plot().AddLine(data_source);
+  line->SetColor(QColor{0, 0, 255});
+  graph.horizontal_axis().SetTimeFit(false);
+  graph.horizontal_axis().SetRange({0, 100});
+  pane->vertical_axis().SetRange({0, 10});
+  RenderWidget(graph);
+  const QImage plot = pane->plot().grab().toImage();
+  const int middle = plot.width() / 2;
+  const std::pair result{CountPixels(plot, qRgb(0, 0, 255), 0, middle),
+                         CountPixels(plot, qRgb(0, 0, 255), middle + 10,
+                                     plot.width())};
+  graph.DeleteAllPanes();
+  return result;
+}
+
+TEST_F(GraphRenderingTest, NoLineIsDrawnAcrossAGap) {
+  FlatDataSource unchanged;
+  const auto [solid_left, solid_right] = CountLinePixels(unchanged);
+  ASSERT_GT(solid_left, 50);
+  ASSERT_GT(solid_right, 50);
+
+  FlatDataSource outage;
+  outage.point(1).gap = true;
+  const auto [left, right] = CountLinePixels(outage);
+  EXPECT_GE(left, solid_left);
+  // Only what the last point itself may leave at the edge.
+  EXPECT_LT(right, solid_right / 4);
+}
+
+TEST_F(GraphRenderingTest, AnUncertainStretchIsNotSolid) {
+  FlatDataSource unchanged;
+  const auto [solid_left, solid_right] = CountLinePixels(unchanged);
+
+  FlatDataSource stale;
+  stale.point(1).good = false;
+  const auto [left, right] = CountLinePixels(stale);
+  EXPECT_EQ(left, solid_left);
+  EXPECT_LT(right, solid_right);
+  EXPECT_GT(right, solid_right / 4);
+}
+
 // The canvas used to be hardwired to Qt::white in the constructor, which left a
 // white plot in a dark window on any dark-appearance desktop. It is a data
 // surface, so it takes QPalette::Base and follows the palette instead.

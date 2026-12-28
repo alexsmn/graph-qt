@@ -11,6 +11,7 @@
 #include <cfloat>
 #include <numeric>
 #include <optional>
+#include <vector>
 
 namespace views {
 
@@ -140,6 +141,11 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
     // Draw points.
 
     QPoint last_point(ValueToX(value.x), ValueToY(value.y));
+    bool last_gap = value.gap;
+    std::vector<QPoint> gap_points;
+    if (last_gap) {
+      gap_points.push_back(last_point);
+    }
     painter.setPen(value.good ? solid_pen : dash_pen);
 
     while (point_enum->EnumNext(value)) {
@@ -148,7 +154,7 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
       /*if (smooth()) {
         PolyBezierTo(canvas->native_canvas(), &pt, 1);
       } else*/
-      {
+      if (!last_gap) {
         if (stepped()) {
           QPoint corner_point(point.x(), last_point.y());
           painter.drawLine(last_point, corner_point);
@@ -169,6 +175,11 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
 
       painter.setPen(value.good ? solid_pen : dash_pen);
       last_point = point;
+      // One mark for a gap, however many points it consists of.
+      if (value.gap && !last_gap) {
+        gap_points.push_back(point);
+      }
+      last_gap = value.gap;
     }
 
     // Draw last dot.
@@ -177,6 +188,17 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
                      last_point.y() - line_weight_, line_weight_ * 2 + 1,
                      line_weight_ * 2 + 1);
       painter.fillRect(dot_rect, color_);
+    }
+
+    if (!gap_points.empty()) {
+      painter.save();
+      painter.setPen(QPen(brush, 1));
+      painter.setBrush(Qt::NoBrush);
+      const int radius = line_weight_ + 2;
+      for (const QPoint& gap_point : gap_points) {
+        painter.drawEllipse(gap_point, radius, radius);
+      }
+      painter.restore();
     }
   }
 

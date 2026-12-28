@@ -16,7 +16,11 @@ struct GraphPoint {
 
   GraphValue x = 0.0;
   GraphValue y = 0.0;
+  // The line from this point to the next one is solid; dotted if not good.
   bool good = false;
+  // Nothing is known from this point to the next one: no line is drawn, and a
+  // hollow dot marks where the known part ends.
+  bool gap = false;
 };
 
 }  // namespace views
