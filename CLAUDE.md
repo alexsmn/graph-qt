@@ -142,12 +142,15 @@ Qt 6.11.2 changed Linux text rasterization by 1.7k–13.8k pixels per image
 with every line, fill and layout unchanged (scada-client run 42506651766);
 Windows and macOS were unaffected.
 
-**`multiple_panes.png` of both Windows sets is out of date (2026-12-27).** Its
-date labels read `15 Nov`; the axis has drawn `15.11` since 2026-11-27. The
-Linux one was re-recorded in an Ubuntu 24.04 container, where only the label
-row differed. CI's Windows leg fails on this image until
-`testdata/windows-offscreen/` is re-recorded from the `goldens-windows-latest`
-artifact of that run. The top-level set needs a native Windows run.
+**The top-level (native Windows) `multiple_panes.png` is out of date
+(2026-12-30).** Its date labels read `15 Nov`; the axis has drawn `15.11` since
+2026-11-27. Re-recording it needs a run on a real Windows desktop; no CI leg
+fails on it, since macOS skips a mismatch. The other two sets are current: the
+Linux one was re-recorded in an Ubuntu 24.04 container, and
+`testdata/windows-offscreen/` on 2026-12-30 from the `goldens-windows-latest`
+artifact of
+[graph-qt run 52447196844](https://github.com/alexsmn/graph-qt/actions/runs/52447196844).
+In both, only the date label row differed.
 
 **The test regenerates a golden only when it is missing.** A golden that
 is present but does not decode — truncated, corrupt, or a build without the PNG
