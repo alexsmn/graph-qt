@@ -3,6 +3,10 @@
 A Qt 6 Widgets library for live time-series charts. MIT licensed, no
 dependencies beyond Qt.
 
+![A line chart whose time axis scrolls as new points arrive](docs/live-trend.gif)
+
+*[examples/live_trend.cpp](examples/live_trend.cpp), sped up 20 times.*
+
 - **Follows live data.** The time axis scrolls with the newest data until the
   user pans.
 - **Stacked panes.** Several plots share one time axis.
