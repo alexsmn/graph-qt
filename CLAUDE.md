@@ -223,7 +223,8 @@ Two preconditions, neither of which held until 2026-09-20:
   `freetype` it is never built. `$direct` names it, beside Linux
   `fontconfig`, for that reason alone. Check with
   `QT_QPA_PLATFORM=nosuchplatform` on the test binary, which prints the list —
-  it must say `cocoa, offscreen`.
+  it must name `offscreen`. `cocoa` is there only with
+  `-DSCADA_QT_TESTS_WITH_COCOA=ON`.
 - **The plugin has to be linked in**, because the Qt here is static.
   `scada_qt_import_offscreen_platform_into_tests()` at the end of
   `CMakeLists.txt` does that and passes the screen description's path as the
