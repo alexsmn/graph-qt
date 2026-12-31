@@ -89,7 +89,9 @@ Graph (QFrame)
 - `Graph` - Main container widget. Manages panes, horizontal axis, cursors, and zooming history
 - `GraphPane` - Contains a vertical axis and a plot area. Multiple panes can be stacked vertically
 - `GraphPlot` - Handles rendering of lines and grid, mouse interaction (panning, zooming, cursor selection)
-- `GraphLine` - Renders a single data series. Supports stepped, smooth, auto-range, and dots rendering modes
+- `GraphLine` - Renders a single data series. Supports stepped, smooth, auto-range, and dots rendering modes.
+  A stepped line is drawn on whole pixels; any other is antialiased, except that its horizontal and
+  vertical stretches are aligned to pixels. The golden images show only stepped lines
 - `GraphAxis` - Renders axis ticks, labels, and cursor labels. Handles panning via mouse drag
 
 **Model Layer** (`model/`):
