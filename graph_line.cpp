@@ -27,9 +27,12 @@ const size_t kMaxPoints = 10000;
 // runs out sooner for any realistic range; this bounds a range around zero.
 const int kMaxSearchSteps = 100;
 
-// Coordinates are kept within this distance of the plot's corner. A neighbour
-// outside a deeply zoomed range can be further away than the painter can count.
+// Segments are cut at this distance from the plot's corner. A neighbour outside
+// a deeply zoomed range can be further away than the painter can count.
 const double kMaxCoordinate = 1e7;
+
+// Stands for a coordinate that is no number, or too large to calculate with.
+const double kFarCoordinate = 1e15;
 
 // One segment stands for all the points in a column of pixels when they span
 // this many pixels and the line goes over that span this many times. Drawing
@@ -51,8 +54,32 @@ struct ScreenPoint {
 };
 
 double LimitCoordinate(double value) {
-  return std::isnan(value) ? kMaxCoordinate
-                           : std::clamp(value, -kMaxCoordinate, kMaxCoordinate);
+  return std::isnan(value) ? kFarCoordinate
+                           : std::clamp(value, -kFarCoordinate, kFarCoordinate);
+}
+
+// Cuts off what is further than `kMaxCoordinate`. The rest stays where it was,
+// which it would not if the ends were just moved closer. Returns nothing if no
+// part of `line` is near enough.
+std::optional<QLineF> CutLine(const QLineF& line) {
+  double begin = 0;
+  double end = 1;
+  auto cut = [&](double from, double delta) {
+    if (delta == 0) {
+      return std::abs(from) <= kMaxCoordinate;
+    }
+    const double a = (-kMaxCoordinate - from) / delta;
+    const double b = (kMaxCoordinate - from) / delta;
+    begin = std::max(begin, std::min(a, b));
+    end = std::min(end, std::max(a, b));
+    return begin <= end;
+  };
+  if (!cut(line.x1(), line.dx()) || !cut(line.y1(), line.dy())) {
+    return std::nullopt;
+  }
+  // The ends that need no cutting are kept exactly.
+  return QLineF{begin > 0 ? line.pointAt(begin) : line.p1(),
+                end < 1 ? line.pointAt(end) : line.p2()};
 }
 
 // Places horizontal and vertical strokes so that their edges are on the edges
@@ -137,14 +164,14 @@ class SegmentBuilder {
   // Adds a segment of its own and goes on from `next`.
   void AddSeparate(const QLineF& segment, const QPointF& next) {
     Finish();
-    segments_.push_back(segment);
+    Add(segment);
     start_ = next;
   }
 
   // Ends the sequence.
   void Finish() {
     if (start_ && !pending_.empty()) {
-      segments_.emplace_back(*start_, pending_.back());
+      Add({*start_, pending_.back()});
     }
     start_.reset();
     pending_.clear();
@@ -153,6 +180,12 @@ class SegmentBuilder {
   const std::vector<QLineF>& segments() const { return segments_; }
 
  private:
+  void Add(const QLineF& segment) {
+    if (const std::optional<QLineF> cut = CutLine(segment)) {
+      segments_.push_back(*cut);
+    }
+  }
+
   // Whether the segment from `start_` to `end` passes all points between them.
   bool IsStraightTo(const QPointF& end) const {
     const QPointF direction = end - *start_;

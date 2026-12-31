@@ -375,9 +375,11 @@ GraphPoint GoodPoint(double x, double y) {
   return point;
 }
 
-// Shows `points`, on axes from 0 to 100, as a blue line two pixels wide without
-// dots, and returns the picture of the plot.
-QImage GrabLine(std::vector<GraphPoint> points, bool stepped) {
+// Shows `points`, on axes from 0 to 100, as a blue line without dots, and
+// returns the picture of the plot.
+QImage GrabLine(std::vector<GraphPoint> points,
+                bool stepped,
+                int line_weight = 2) {
   class Source : public TestDataSource {
    public:
     explicit Source(std::vector<GraphPoint> points) {
@@ -390,7 +392,7 @@ QImage GrabLine(std::vector<GraphPoint> points, bool stepped) {
   auto* pane = graph.AddPane();
   auto* line = pane->plot().AddLine(source);
   line->SetColor(QColor{0, 0, 255});
-  line->SetLineWeight(2);
+  line->SetLineWeight(line_weight);
   line->set_stepped(stepped);
   line->set_dots_shown(false);
   graph.horizontal_axis().SetTimeFit(false);
@@ -418,13 +420,16 @@ double GetLineCentre(const QImage& image, int x) {
   return weight_sum > 0 ? sum / weight_sum : -1;
 }
 
-// Pixels that are partly covered by the line.
+// Pixels that are partly covered by the line. One that is all but covered, or
+// all but free, does not count: at some display scales the edge of a stroke is
+// a rounding error away from the edge of the pixel.
 int CountBlendedPixels(const QImage& image) {
+  constexpr int kTolerance = 8;
   int count = 0;
   for (int y = 0; y < image.height(); ++y) {
     for (int x = 0; x < image.width(); ++x) {
       const QRgb pixel = image.pixel(x, y);
-      if (qBlue(pixel) != qRed(pixel) && pixel != qRgb(0, 0, 255))
+      if (qBlue(pixel) - qRed(pixel) > kTolerance && qRed(pixel) > kTolerance)
         ++count;
     }
   }
@@ -511,13 +516,27 @@ TEST_F(GraphRenderingTest, SteppedLinesAreNotBlurred) {
 }
 
 TEST_F(GraphRenderingTest, AConstantValueIsNotBlurred) {
-  for (double value : {20.3, 51.7, 35.1}) {
-    const QImage image = GrabLine(
-        {GoodPoint(-10, value), GoodPoint(50, value), GoodPoint(110, value)},
-        /*stepped=*/false);
-    EXPECT_GT(CountPixels(image, qRgb(0, 0, 255), 0, image.width()), 300);
-    EXPECT_EQ(CountBlendedPixels(image), 0) << value;
+  for (int line_weight : {1, 2}) {
+    for (double value : {20.3, 51.7, 35.1}) {
+      const QImage image = GrabLine(
+          {GoodPoint(-10, value), GoodPoint(50, value), GoodPoint(110, value)},
+          /*stepped=*/false, line_weight);
+      EXPECT_GT(CountPixels(image, qRgb(0, 0, 255), 0, image.width()), 300);
+      EXPECT_EQ(CountBlendedPixels(image), 0) << value << ", " << line_weight;
+    }
   }
+}
+
+// A window much narrower than the distance between two points shows the part of
+// the line between them that belongs there.
+TEST_F(GraphRenderingTest, ALineBetweenFarPointsKeepsItsPlace) {
+  // The line passes 50 in the middle of the plot.
+  const QImage near = GrabLine({GoodPoint(-50, 50), GoodPoint(150, 50)}, false);
+  const QImage far =
+      GrabLine({GoodPoint(50 - 3e7, 20), GoodPoint(50 + 1e7, 60)}, false);
+  const int middle = far.width() / 2;
+  ASSERT_GT(GetLineCentre(near, middle), 0);
+  EXPECT_NEAR(GetLineCentre(far, middle), GetLineCentre(near, middle), 1);
 }
 
 // The stretch after the change has a thinner pen, whose place among the pixels
