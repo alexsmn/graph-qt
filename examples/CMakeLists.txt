@@ -1,0 +1,5 @@
+add_executable(graph_qt_live_trend WIN32 live_trend.cpp)
+target_link_libraries(graph_qt_live_trend PRIVATE graph_qt)
+if(WIN32 AND TARGET Qt6::WinMain)
+  target_link_libraries(graph_qt_live_trend PRIVATE Qt6::WinMain)
+endif()

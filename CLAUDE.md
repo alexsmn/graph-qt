@@ -192,6 +192,10 @@ whatever the checkout directory is called (the public clone is `graph-qt`).
 It is off for any other project that calls `add_subdirectory()`, which then
 needs no GoogleTest.
 
+**`GRAPH_QT_BUILD_EXAMPLES`** builds `examples/`, on for a standalone build and
+off for every consumer. `examples/live_trend.cpp` is the program `README.md` and
+the agent skill both point at; there is one copy.
+
 ### The tests run offscreen on macOS
 
 `test/unittest_main.cpp` calls `scada::qt_test::DefaultToOffscreenPlatform()`

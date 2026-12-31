@@ -150,6 +150,14 @@ endif()
 
 add_subdirectory(app)
 
+# The programs README.md points at. On for a build of this product itself, so
+# that they cannot stop compiling unnoticed; off for every consumer.
+option(GRAPH_QT_BUILD_EXAMPLES "Build the graph_qt example programs"
+  ${PROJECT_IS_TOP_LEVEL})
+if(GRAPH_QT_BUILD_EXAMPLES)
+  add_subdirectory(examples)
+endif()
+
 # Last, because it walks the targets that exist by now: the test executables
 # get the offscreen platform plugin linked in, so a static Qt can honour the
 # headless default `test/unittest_main.cpp` applies on macOS and so

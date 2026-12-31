@@ -39,8 +39,8 @@ FetchContent_MakeAvailable(graph_qt)
 - The CMake target and the include prefix are `graph_qt`, whatever the directory
   is called: `#include "graph_qt/graph.h"`.
 - `EXCLUDE_FROM_ALL` skips the demo application, which is otherwise built.
-- `GRAPH_QT_BUILD_TESTS` is off in a consuming project, so GoogleTest is not
-  needed.
+- `GRAPH_QT_BUILD_TESTS` and `GRAPH_QT_BUILD_EXAMPLES` are off in a consuming
+  project, so GoogleTest is not needed.
 - With vcpkg, list `qtbase` (feature `widgets`) in your own `vcpkg.json`; the
   library's manifest is not read when it is a subdirectory.
 
@@ -50,7 +50,8 @@ required, and several behaviours below crashed or hung.
 
 ## Start from the example
 
-Copy [examples/live_trend.cpp](examples/live_trend.cpp): a complete program with
+Copy [examples/live_trend.cpp](../../../examples/live_trend.cpp), at the root of
+the graph-qt checkout: a complete program with
 a data source, one line, and a window that follows live data. Set-up order
 matters:
 
@@ -69,8 +70,9 @@ matters:
 - The two `include_*_bound` flags are undocumented. The example reads them as
   "add the neighbour just outside", which carries the line to the plot edge.
 - `GraphPoint::good` defaults to `false`, drawn thin and dotted. Set it to `true`
-  for normal data. There are no gaps: a bad point is still joined to its
-  neighbours, so filter out NaN.
+  for normal data; a bad point is still joined to its neighbours. To break the
+  line, set `GraphPoint::gap` on the last known point: nothing is drawn from it
+  to the next one. Filter out NaN.
 - Time is Unix seconds as `double`: `ValueFromTime(QDateTime)`. Return a
   `GraphRange` of kind `GraphRange::TIME` from `GetHorizontalRange()`, and use the
   same kind for every source in a graph, or a debug assertion fails.
