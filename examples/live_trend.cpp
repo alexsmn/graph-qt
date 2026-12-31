@@ -11,6 +11,7 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QString>
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,15 @@ class SeriesSource : public views::GraphDataSource {
 
   double GetCurrentValue() const override {
     return points_.empty() ? views::kGraphUnknownValue : points_.back().y;
+  }
+
+  // The default shows up to six digits, which the axis has no room for.
+  QString GetYAxisLabel(double value) const override {
+    return QString::number(value, 'f', 1);
+  }
+
+  QString GetYAxisTickLabel(double value, double tick_step) const override {
+    return QString::number(value, 'f', views::GetTickDecimals(tick_step));
   }
 
   std::unique_ptr<views::PointEnumerator> EnumPoints(
