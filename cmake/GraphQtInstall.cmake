@@ -13,6 +13,10 @@ set(_graph_qt_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/graph_qt")
 
 # graph_qt_model is an implementation detail of the split into directories, but
 # a static library's dependencies have to be installed with it.
+#
+# The postfix keeps the Debug libraries apart from the others, so that both can
+# be installed into one prefix.
+set_target_properties(graph_qt graph_qt_model PROPERTIES DEBUG_POSTFIX d)
 install(TARGETS graph_qt graph_qt_model
   EXPORT graph_qt-targets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"

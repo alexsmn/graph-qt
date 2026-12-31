@@ -11,7 +11,12 @@ set(_work "${BUILD_DIR}/package_test/${CONFIG}")
 # earlier run.
 file(REMOVE_RECURSE "${_work}")
 
-run("${CMAKE_COMMAND}" --install "${BUILD_DIR}" --config "${CONFIG}"
+# Empty in a single-config build that sets no CMAKE_BUILD_TYPE.
+set(_config_args "")
+if(CONFIG)
+  set(_config_args --config "${CONFIG}")
+endif()
+run("${CMAKE_COMMAND}" --install "${BUILD_DIR}" ${_config_args}
   --prefix "${_work}/prefix")
 
 # Semicolons would split the argument on its way through run().
