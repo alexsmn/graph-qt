@@ -368,6 +368,13 @@ TEST_F(GraphRenderingTest, AnUncertainStretchIsNotSolid) {
   EXPECT_GT(right, solid_right / 4);
 }
 
+// A point of good quality.
+GraphPoint GoodPoint(double x, double y) {
+  GraphPoint point{x, y};
+  point.good = true;
+  return point;
+}
+
 // Shows `points`, on axes from 0 to 100, as a blue line two pixels wide without
 // dots, and returns the picture of the plot.
 QImage GrabLine(std::vector<GraphPoint> points, bool stepped) {
@@ -377,8 +384,6 @@ QImage GrabLine(std::vector<GraphPoint> points, bool stepped) {
       points_ = std::move(points);
     }
   };
-  for (GraphPoint& point : points)
-    point.good = true;
   Source source{std::move(points)};
 
   Graph graph;
@@ -444,7 +449,7 @@ std::pair<int, int> GetLineRows(const QImage& image) {
 TEST_F(GraphRenderingTest, ASlopeOfManyPointsIsStraight) {
   std::vector<GraphPoint> points;
   for (int i = 0; i <= 150; ++i)
-    points.emplace_back(i / 1.5, 40 + i / 15.0);
+    points.push_back(GoodPoint(i / 1.5, 40 + i / 15.0));
   const QImage image = GrabLine(std::move(points), /*stepped=*/false);
 
   // Points rounded to whole pixels leave the line by up to half a pixel, and
@@ -461,21 +466,70 @@ TEST_F(GraphRenderingTest, ASlopeOfManyPointsIsStraight) {
   }
 }
 
+// A point on the way changes neither the shape nor the weight of a line,
+// however many there are in one column of pixels.
+TEST_F(GraphRenderingTest, PointsOnAStraightLineDoNotShow) {
+  struct Slope {
+    double x1, y1, x2, y2;
+  };
+  for (const Slope& slope :
+       {Slope{10, 40, 90, 50}, Slope{45, 10, 52, 90}, Slope{10, 90, 90, 10}}) {
+    std::vector<GraphPoint> points;
+    const int count = 300;
+    for (int i = 0; i <= count; ++i) {
+      points.push_back(GoodPoint(slope.x1 + (slope.x2 - slope.x1) * i / count,
+                                 slope.y1 + (slope.y2 - slope.y1) * i / count));
+    }
+    const QImage two = GrabLine({points.front(), points.back()}, false);
+    const QImage many = GrabLine(std::move(points), false);
+
+    // How much blue there is in all: a tenth more is a visibly heavier line.
+    double two_weight = 0;
+    double many_weight = 0;
+    int far_off = 0;
+    for (int y = 0; y < two.height(); ++y) {
+      for (int x = 0; x < two.width(); ++x) {
+        const QRgb a = two.pixel(x, y);
+        const QRgb b = many.pixel(x, y);
+        two_weight += qBlue(a) - qRed(a);
+        many_weight += qBlue(b) - qRed(b);
+        if (std::abs(qRed(a) - qRed(b)) > 128)
+          ++far_off;
+      }
+    }
+    EXPECT_NEAR(many_weight / two_weight, 1, 0.1) << slope.x2;
+    EXPECT_EQ(far_off, 0) << slope.x2;
+  }
+}
+
 TEST_F(GraphRenderingTest, SteppedLinesAreNotBlurred) {
-  const QImage image =
-      GrabLine({{0, 20.3}, {33.3, 51.7}, {66.6, 35.1}, {100, 80}},
-               /*stepped=*/true);
+  const QImage image = GrabLine({GoodPoint(0, 20.3), GoodPoint(33.3, 51.7),
+                                 GoodPoint(66.6, 35.1), GoodPoint(100, 80)},
+                                /*stepped=*/true);
   EXPECT_GT(CountPixels(image, qRgb(0, 0, 255), 0, image.width()), 300);
   EXPECT_EQ(CountBlendedPixels(image), 0);
 }
 
 TEST_F(GraphRenderingTest, AConstantValueIsNotBlurred) {
   for (double value : {20.3, 51.7, 35.1}) {
-    const QImage image =
-        GrabLine({{-10, value}, {50, value}, {110, value}}, /*stepped=*/false);
+    const QImage image = GrabLine(
+        {GoodPoint(-10, value), GoodPoint(50, value), GoodPoint(110, value)},
+        /*stepped=*/false);
     EXPECT_GT(CountPixels(image, qRgb(0, 0, 255), 0, image.width()), 300);
     EXPECT_EQ(CountBlendedPixels(image), 0) << value;
   }
+}
+
+// The stretch after the change has a thinner pen, whose place among the pixels
+// is another one.
+TEST_F(GraphRenderingTest, AConstantValueIsNotBlurredWhereItsQualityChanges) {
+  const QImage image = GrabLine(
+      {GoodPoint(-10, 20.3), GraphPoint{50, 20.3}, GraphPoint{110, 20.3}},
+      /*stepped=*/false);
+  const QImage good_part =
+      image.copy(0, 0, image.width() * 4 / 10, image.height());
+  EXPECT_GT(CountPixels(good_part, qRgb(0, 0, 255), 0, good_part.width()), 100);
+  EXPECT_EQ(CountBlendedPixels(good_part), 0);
 }
 
 // Only some of the points in one column of pixels are drawn, and the extremes
@@ -483,14 +537,16 @@ TEST_F(GraphRenderingTest, AConstantValueIsNotBlurred) {
 TEST_F(GraphRenderingTest, ALongHistoryKeepsItsPeaks) {
   std::vector<GraphPoint> points;
   for (int i = 0; i < 10000; ++i)
-    points.emplace_back(i / 100.0, 50);
+    points.push_back(GoodPoint(i / 100.0, 50));
   points[5005].y = 90;
   points[5008].y = 10;
   const QImage image = GrabLine(std::move(points), /*stepped=*/false);
 
   const auto [top, bottom] = GetLineRows(image);
-  const QImage high = GrabLine({{-10, 90}, {110, 90}}, /*stepped=*/false);
-  const QImage low = GrabLine({{-10, 10}, {110, 10}}, /*stepped=*/false);
+  const QImage high =
+      GrabLine({GoodPoint(-10, 90), GoodPoint(110, 90)}, /*stepped=*/false);
+  const QImage low =
+      GrabLine({GoodPoint(-10, 10), GoodPoint(110, 10)}, /*stepped=*/false);
   EXPECT_NEAR(top, GetLineRows(high).first, 1);
   EXPECT_NEAR(bottom, GetLineRows(low).second, 1);
 }

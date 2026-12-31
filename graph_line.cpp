@@ -8,6 +8,7 @@
 #include <QFontMetrics>
 #include <QPaintDevice>
 #include <QPainter>
+#include <QTransform>
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -30,10 +31,17 @@ const int kMaxSearchSteps = 100;
 // outside a deeply zoomed range can be further away than the painter can count.
 const double kMaxCoordinate = 1e7;
 
-// The height in pixels from which one segment stands for all the points in a
-// column of pixels. Drawing back and forth over it is what a noisy history
-// costs most.
+// One segment stands for all the points in a column of pixels when they span
+// this many pixels and the line goes over that span this many times. Drawing
+// back and forth is what a noisy history costs most.
 const double kTallColumn = 4;
+const double kBackAndForth = 1.5;
+
+// How far in pixels a point may be from the segment drawn past it.
+const double kStraightTolerance = 0.1;
+
+// The most points one segment is checked against before it is drawn.
+const size_t kMaxPendingPoints = 32;
 
 // A point of a line that is drawn from point to point.
 struct ScreenPoint {
@@ -47,101 +55,168 @@ double LimitCoordinate(double value) {
                            : std::clamp(value, -kMaxCoordinate, kMaxCoordinate);
 }
 
-// Whether a stroke `width` wide covers an odd number of device pixels, so that
-// its centre has to be in the middle of one for its edges to be sharp.
-bool IsCentredInPixel(double width, double pixel_ratio) {
-  return std::lround(width * pixel_ratio) % 2 != 0;
-}
+// Places horizontal and vertical strokes so that their edges are on the edges
+// of device pixels. Antialiasing blurs any other.
+class StrokeAligner {
+ public:
+  StrokeAligner(const QPainter& painter, double width)
+      : transform_{painter.deviceTransform()},
+        scale_{painter.device()->devicePixelRatioF()},
+        device_width_{std::max(1L, std::lround(width * scale_))} {}
 
-double AlignX(double x, double width, double pixel_ratio) {
-  const double device_x = x * pixel_ratio;
-  return (IsCentredInPixel(width, pixel_ratio) ? std::floor(device_x) + 0.5
-                                               : std::round(device_x)) /
-         pixel_ratio;
-}
+  // The width asked for, rounded to whole device pixels.
+  double width() const { return device_width_ / scale_; }
 
-// The vertical axis counts from the bottom, so a value on the edge between two
-// pixels belongs to the upper one, as in GraphAxis::ConvertValueToScreen().
-double AlignY(double y, double width, double pixel_ratio) {
-  const double device_y = y * pixel_ratio;
-  return (IsCentredInPixel(width, pixel_ratio) ? std::ceil(device_y) - 0.5
-                                               : std::round(device_y)) /
-         pixel_ratio;
-}
+  double AlignX(double x) const {
+    const double device_x = x * transform_.m11() + transform_.dx();
+    const double aligned =
+        is_odd() ? std::floor(device_x) + 0.5 : std::round(device_x);
+    return (aligned - transform_.dx()) / transform_.m11();
+  }
 
-// Antialiasing spreads a horizontal or vertical segment over two rows or
-// columns of pixels unless it happens to fall between them, so a constant value
-// would look faint and thick. Moves such segments by less than a pixel.
-void AlignStraightSegments(std::span<ScreenPoint> points,
-                           int line_weight,
-                           double pixel_ratio) {
+  // The vertical axis counts from the bottom, so a value on the edge between
+  // two pixels belongs to the upper one, as in
+  // GraphAxis::ConvertValueToScreen().
+  double AlignY(double y) const {
+    const double device_y = y * transform_.m22() + transform_.dy();
+    const double aligned =
+        is_odd() ? std::ceil(device_y) - 0.5 : std::round(device_y);
+    return (aligned - transform_.dy()) / transform_.m22();
+  }
+
+ private:
+  bool is_odd() const { return device_width_ % 2 != 0; }
+
+  const QTransform transform_;
+  const double scale_;
+  const long device_width_;
+};
+
+// Moves the horizontal and vertical segments between `points` onto whole device
+// pixels, by less than a pixel, so that a constant value stays sharp.
+void AlignStraightSegments(std::span<QPointF> points,
+                           const StrokeAligner& aligner) {
   // The previous point before it was moved.
   QPointF last;
   for (size_t i = 0; i < points.size(); ++i) {
-    const QPointF current = points[i].position;
-    const double width = points[i].good ? line_weight : 1;
-    const bool has_next = i + 1 < points.size() && !points[i].gap;
-    const bool has_last = i > 0 && !points[i - 1].gap;
-    const QPointF next = has_next ? points[i + 1].position : QPointF{};
+    const QPointF current = points[i];
+    const bool has_last = i > 0;
+    const bool has_next = i + 1 < points.size();
     // Exact comparison: these come from equal values.
     if ((has_last && last.y() == current.y()) ||
-        (has_next && next.y() == current.y())) {
-      points[i].position.setY(AlignY(current.y(), width, pixel_ratio));
+        (has_next && points[i + 1].y() == current.y())) {
+      points[i].setY(aligner.AlignY(current.y()));
     }
     if ((has_last && last.x() == current.x()) ||
-        (has_next && next.x() == current.x())) {
-      points[i].position.setX(AlignX(current.x(), width, pixel_ratio));
+        (has_next && points[i + 1].x() == current.x())) {
+      points[i].setX(aligner.AlignX(current.x()));
     }
     last = current;
   }
 }
 
-// Appends the segments that join `points`. Of the points that fall in one
+// Collects the segments that join a sequence of points. Points that are on the
+// way to the next one are left out: segments are blended one by one, so many
+// short ones would paint the edge of the line several times and thicken it.
+class SegmentBuilder {
+ public:
+  void JoinTo(const QPointF& point) {
+    if (!start_) {
+      start_ = point;
+      return;
+    }
+    if (!pending_.empty() &&
+        (pending_.size() >= kMaxPendingPoints || !IsStraightTo(point))) {
+      const QPointF corner = pending_.back();
+      Finish();
+      start_ = corner;
+    }
+    pending_.push_back(point);
+  }
+
+  // Adds a segment of its own and goes on from `next`.
+  void AddSeparate(const QLineF& segment, const QPointF& next) {
+    Finish();
+    segments_.push_back(segment);
+    start_ = next;
+  }
+
+  // Ends the sequence.
+  void Finish() {
+    if (start_ && !pending_.empty()) {
+      segments_.emplace_back(*start_, pending_.back());
+    }
+    start_.reset();
+    pending_.clear();
+  }
+
+  const std::vector<QLineF>& segments() const { return segments_; }
+
+ private:
+  // Whether the segment from `start_` to `end` passes all points between them.
+  bool IsStraightTo(const QPointF& end) const {
+    const QPointF direction = end - *start_;
+    const double length_squared = QPointF::dotProduct(direction, direction);
+    return std::ranges::all_of(pending_, [&](const QPointF& point) {
+      const QPointF offset = point - *start_;
+      const double position =
+          length_squared > 0
+              ? std::clamp(
+                    QPointF::dotProduct(offset, direction) / length_squared,
+                    0.0, 1.0)
+              : 0.0;
+      const QPointF distance = offset - direction * position;
+      return QPointF::dotProduct(distance, distance) <=
+             kStraightTolerance * kStraightTolerance;
+    });
+  }
+
+  std::vector<QLineF> segments_;
+  std::optional<QPointF> start_;
+  // The points after `start_` that no segment reaches yet.
+  std::vector<QPointF> pending_;
+};
+
+// Returns the segments that join `points`. Of the points that fall in one
 // column of pixels only the first, the lowest, the highest and the last are
 // joined: a line is at least a pixel wide, so the others would not show, and a
 // long history has many of them.
-void AppendSegments(std::span<const ScreenPoint> points,
-                    double width,
-                    double pixel_ratio,
-                    std::vector<QLineF>& segments) {
-  std::optional<QPointF> last;
-  auto join = [&](const QPointF& point) {
-    if (last && *last != point) {
-      segments.emplace_back(*last, point);
-    }
-    last = point;
-  };
-
+std::vector<QLineF> MakeSegments(std::span<const QPointF> points,
+                                 const StrokeAligner& aligner) {
+  SegmentBuilder builder;
   for (size_t begin = 0; begin < points.size();) {
-    const double column = std::floor(points[begin].position.x());
+    const double column = std::floor(points[begin].x());
     size_t low = begin;
     size_t high = begin;
+    double travel = 0;
     size_t end = begin + 1;
-    for (;
-         end < points.size() && std::floor(points[end].position.x()) == column;
+    for (; end < points.size() && std::floor(points[end].x()) == column;
          ++end) {
-      const double y = points[end].position.y();
-      if (y < points[low].position.y()) {
+      travel += std::abs(points[end].y() - points[end - 1].y());
+      if (points[end].y() < points[low].y()) {
         low = end;
       }
-      if (y > points[high].position.y()) {
+      if (points[end].y() > points[high].y()) {
         high = end;
       }
     }
-    join(points[begin].position);
-    if (points[high].position.y() - points[low].position.y() > kTallColumn) {
+
+    const double span = points[high].y() - points[low].y();
+    builder.JoinTo(points[begin]);
+    if (span > kTallColumn && travel > span * kBackAndForth) {
       // The first and the last point are on this segment, to within a pixel.
-      const double x = AlignX(column + 0.5, width, pixel_ratio);
-      segments.emplace_back(QPointF{x, points[low].position.y()},
-                            QPointF{x, points[high].position.y()});
-      last = points[end - 1].position;
+      const double x = aligner.AlignX(column + 0.5);
+      builder.AddSeparate({x, points[low].y(), x, points[high].y()},
+                          points[end - 1]);
     } else {
-      join(points[std::min(low, high)].position);
-      join(points[std::max(low, high)].position);
-      join(points[end - 1].position);
+      builder.JoinTo(points[std::min(low, high)]);
+      builder.JoinTo(points[std::max(low, high)]);
+      builder.JoinTo(points[end - 1]);
     }
     begin = end;
   }
+  builder.Finish();
+  return builder.segments();
 }
 
 // Draws the line through `points`: with `good_pen` from a good point to the
@@ -152,7 +227,7 @@ void DrawJoinedPoints(QPainter& painter,
                       const QPen& bad_pen) {
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing);
-  std::vector<QLineF> segments;
+  std::vector<QPointF> positions;
   for (size_t begin = 0; begin < points.size();) {
     // The segments from `begin` to `end` have one pen.
     size_t end = begin;
@@ -164,11 +239,18 @@ void DrawJoinedPoints(QPainter& painter,
       ++begin;
       continue;
     }
-    segments.clear();
-    const QPen& pen = points[begin].good ? good_pen : bad_pen;
-    AppendSegments(points.subspan(begin, end - begin + 1), pen.widthF(),
-                   painter.device()->devicePixelRatioF(), segments);
+
+    QPen pen = points[begin].good ? good_pen : bad_pen;
+    const StrokeAligner aligner{painter, pen.widthF()};
+    pen.setWidthF(aligner.width());
     painter.setPen(pen);
+
+    positions.clear();
+    for (const ScreenPoint& point : points.subspan(begin, end - begin + 1)) {
+      positions.push_back(point.position);
+    }
+    AlignStraightSegments(positions, aligner);
+    const std::vector<QLineF> segments = MakeSegments(positions, aligner);
     painter.drawLines(segments.data(), static_cast<int>(segments.size()));
     begin = end;
   }
@@ -347,8 +429,6 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
     }
 
     if (!joined_points.empty()) {
-      AlignStraightSegments(joined_points, line_weight_,
-                            painter.device()->devicePixelRatioF());
       DrawJoinedPoints(painter, joined_points, solid_pen, dash_pen);
     }
 
