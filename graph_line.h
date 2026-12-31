@@ -10,6 +10,7 @@
 class QPainter;
 class QPen;
 class QPoint;
+class QPointF;
 class QRect;
 
 namespace views {
@@ -99,6 +100,7 @@ class GraphLine : protected GraphDataSource::Observer {
   void SetLimitStyle(LimitBand band, const LimitStyle& style);
   void ClearLimitStyles();
 
+  // Draws one limit band as a dashed line across `rect`.
   void DrawLimit(QPainter& painter,
                  const QRect& rect,
                  double limit,
@@ -121,6 +123,9 @@ class GraphLine : protected GraphDataSource::Observer {
     SMOOTH = 0x0008,
     DASHED = 0x0010,
   };
+
+  // Where `point` is exactly, for antialiased drawing.
+  QPointF PointToScreen(const GraphPoint& point) const;
 
   void UpdateHorizontalRange();
 

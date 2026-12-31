@@ -6,11 +6,14 @@
 #include "graph_qt/model/graph_data_source.h"
 
 #include <QFontMetrics>
+#include <QPaintDevice>
 #include <QPainter>
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace views {
@@ -22,6 +25,155 @@ const size_t kMaxPoints = 10000;
 // Halvings after which the search for a low bound gives up. Double precision
 // runs out sooner for any realistic range; this bounds a range around zero.
 const int kMaxSearchSteps = 100;
+
+// Coordinates are kept within this distance of the plot's corner. A neighbour
+// outside a deeply zoomed range can be further away than the painter can count.
+const double kMaxCoordinate = 1e7;
+
+// The height in pixels from which one segment stands for all the points in a
+// column of pixels. Drawing back and forth over it is what a noisy history
+// costs most.
+const double kTallColumn = 4;
+
+// A point of a line that is drawn from point to point.
+struct ScreenPoint {
+  QPointF position;
+  bool good = false;
+  bool gap = false;
+};
+
+double LimitCoordinate(double value) {
+  return std::isnan(value) ? kMaxCoordinate
+                           : std::clamp(value, -kMaxCoordinate, kMaxCoordinate);
+}
+
+// Whether a stroke `width` wide covers an odd number of device pixels, so that
+// its centre has to be in the middle of one for its edges to be sharp.
+bool IsCentredInPixel(double width, double pixel_ratio) {
+  return std::lround(width * pixel_ratio) % 2 != 0;
+}
+
+double AlignX(double x, double width, double pixel_ratio) {
+  const double device_x = x * pixel_ratio;
+  return (IsCentredInPixel(width, pixel_ratio) ? std::floor(device_x) + 0.5
+                                               : std::round(device_x)) /
+         pixel_ratio;
+}
+
+// The vertical axis counts from the bottom, so a value on the edge between two
+// pixels belongs to the upper one, as in GraphAxis::ConvertValueToScreen().
+double AlignY(double y, double width, double pixel_ratio) {
+  const double device_y = y * pixel_ratio;
+  return (IsCentredInPixel(width, pixel_ratio) ? std::ceil(device_y) - 0.5
+                                               : std::round(device_y)) /
+         pixel_ratio;
+}
+
+// Antialiasing spreads a horizontal or vertical segment over two rows or
+// columns of pixels unless it happens to fall between them, so a constant value
+// would look faint and thick. Moves such segments by less than a pixel.
+void AlignStraightSegments(std::span<ScreenPoint> points,
+                           int line_weight,
+                           double pixel_ratio) {
+  // The previous point before it was moved.
+  QPointF last;
+  for (size_t i = 0; i < points.size(); ++i) {
+    const QPointF current = points[i].position;
+    const double width = points[i].good ? line_weight : 1;
+    const bool has_next = i + 1 < points.size() && !points[i].gap;
+    const bool has_last = i > 0 && !points[i - 1].gap;
+    const QPointF next = has_next ? points[i + 1].position : QPointF{};
+    // Exact comparison: these come from equal values.
+    if ((has_last && last.y() == current.y()) ||
+        (has_next && next.y() == current.y())) {
+      points[i].position.setY(AlignY(current.y(), width, pixel_ratio));
+    }
+    if ((has_last && last.x() == current.x()) ||
+        (has_next && next.x() == current.x())) {
+      points[i].position.setX(AlignX(current.x(), width, pixel_ratio));
+    }
+    last = current;
+  }
+}
+
+// Appends the segments that join `points`. Of the points that fall in one
+// column of pixels only the first, the lowest, the highest and the last are
+// joined: a line is at least a pixel wide, so the others would not show, and a
+// long history has many of them.
+void AppendSegments(std::span<const ScreenPoint> points,
+                    double width,
+                    double pixel_ratio,
+                    std::vector<QLineF>& segments) {
+  std::optional<QPointF> last;
+  auto join = [&](const QPointF& point) {
+    if (last && *last != point) {
+      segments.emplace_back(*last, point);
+    }
+    last = point;
+  };
+
+  for (size_t begin = 0; begin < points.size();) {
+    const double column = std::floor(points[begin].position.x());
+    size_t low = begin;
+    size_t high = begin;
+    size_t end = begin + 1;
+    for (;
+         end < points.size() && std::floor(points[end].position.x()) == column;
+         ++end) {
+      const double y = points[end].position.y();
+      if (y < points[low].position.y()) {
+        low = end;
+      }
+      if (y > points[high].position.y()) {
+        high = end;
+      }
+    }
+    join(points[begin].position);
+    if (points[high].position.y() - points[low].position.y() > kTallColumn) {
+      // The first and the last point are on this segment, to within a pixel.
+      const double x = AlignX(column + 0.5, width, pixel_ratio);
+      segments.emplace_back(QPointF{x, points[low].position.y()},
+                            QPointF{x, points[high].position.y()});
+      last = points[end - 1].position;
+    } else {
+      join(points[std::min(low, high)].position);
+      join(points[std::max(low, high)].position);
+      join(points[end - 1].position);
+    }
+    begin = end;
+  }
+}
+
+// Draws the line through `points`: with `good_pen` from a good point to the
+// next one, with `bad_pen` from a bad one, and not at all from a gap.
+void DrawJoinedPoints(QPainter& painter,
+                      std::span<const ScreenPoint> points,
+                      const QPen& good_pen,
+                      const QPen& bad_pen) {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing);
+  std::vector<QLineF> segments;
+  for (size_t begin = 0; begin < points.size();) {
+    // The segments from `begin` to `end` have one pen.
+    size_t end = begin;
+    while (end + 1 < points.size() && !points[end].gap &&
+           points[end].good == points[begin].good) {
+      ++end;
+    }
+    if (end == begin) {
+      ++begin;
+      continue;
+    }
+    segments.clear();
+    const QPen& pen = points[begin].good ? good_pen : bad_pen;
+    AppendSegments(points.subspan(begin, end - begin + 1), pen.widthF(),
+                   painter.device()->devicePixelRatioF(), segments);
+    painter.setPen(pen);
+    painter.drawLines(segments.data(), static_cast<int>(segments.size()));
+    begin = end;
+  }
+  painter.restore();
+}
 }  // namespace
 
 template <typename T>
@@ -142,6 +294,12 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
 
     QPoint last_point(ValueToX(value.x), ValueToY(value.y));
     bool last_gap = value.gap;
+    // Filled only for a line that is not stepped. The segments of a stepped one
+    // are all horizontal or vertical, and are drawn on whole pixels.
+    std::vector<ScreenPoint> joined_points;
+    if (!stepped()) {
+      joined_points.push_back({PointToScreen(value), value.good, value.gap});
+    }
     std::vector<QPoint> gap_points;
     if (last_gap) {
       gap_points.push_back(last_point);
@@ -154,14 +312,12 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
       /*if (smooth()) {
         PolyBezierTo(canvas->native_canvas(), &pt, 1);
       } else*/
-      if (!last_gap) {
-        if (stepped()) {
-          QPoint corner_point(point.x(), last_point.y());
-          painter.drawLine(last_point, corner_point);
-          painter.drawLine(corner_point, point);
-        } else {
-          painter.drawLine(last_point, point);
-        }
+      if (!stepped()) {
+        joined_points.push_back({PointToScreen(value), value.good, value.gap});
+      } else if (!last_gap) {
+        QPoint corner_point(point.x(), last_point.y());
+        painter.drawLine(last_point, corner_point);
+        painter.drawLine(corner_point, point);
       }
 
       // Draw dot on previous point (current draw on current as it will overlap
@@ -188,6 +344,12 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
                      last_point.y() - line_weight_, line_weight_ * 2 + 1,
                      line_weight_ * 2 + 1);
       painter.fillRect(dot_rect, color_);
+    }
+
+    if (!joined_points.empty()) {
+      AlignStraightSegments(joined_points, line_weight_,
+                            painter.device()->devicePixelRatioF());
+      DrawJoinedPoints(painter, joined_points, solid_pen, dash_pen);
     }
 
     if (!gap_points.empty()) {
@@ -245,6 +407,12 @@ int GraphLine::ValueToX(double value) const {
 
 int GraphLine::ValueToY(double value) const {
   return plot().vertical_axis().ConvertValueToScreen(value);
+}
+
+QPointF GraphLine::PointToScreen(const GraphPoint& point) const {
+  return {
+      LimitCoordinate(plot().horizontal_axis().ConvertValueToScreenF(point.x)),
+      LimitCoordinate(plot().vertical_axis().ConvertValueToScreenF(point.y))};
 }
 
 GraphRange GraphLine::CalculateVerticalAutoRange() {

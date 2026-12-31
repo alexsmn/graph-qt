@@ -333,6 +333,18 @@ int GraphAxis::ConvertValueToScreen(double value) const {
   }
 }
 
+double GraphAxis::ConvertValueToScreenF(double value) const {
+  if (range_.empty()) {
+    // The middle of the pixel ConvertValueToScreen() returns.
+    return ConvertValueToScreen(value) + 0.5;
+  }
+  // The edge the low bound is at: the bottom one, or the left one.
+  const double origin =
+      is_vertical_ ? draw_rc.y() + draw_rc.height() : draw_rc.x();
+  const double size = is_vertical_ ? -draw_rc.height() : draw_rc.width();
+  return origin + (value - range_.low()) * size / range_.delta();
+}
+
 QString GraphAxis::GetLabelForValue(double value) const {
   assert(graph_);
 

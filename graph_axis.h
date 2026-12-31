@@ -42,7 +42,11 @@ class GraphAxis : public QWidget {
 
   // Conversion.
   double ConvertScreenToValue(int pos) const;
+  // The pixel that shows `value`.
   int ConvertValueToScreen(double value) const;
+  // Where `value` is exactly, for antialiased drawing. The pixel p covers the
+  // coordinates from p to p + 1.
+  double ConvertValueToScreenF(double value) const;
 
   double tick_step() const { return tick_step_; }
   void GetTickValues(double& first_value, double& last_value) const;

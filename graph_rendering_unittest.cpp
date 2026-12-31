@@ -22,6 +22,7 @@
 #include <QStyle>
 #include <algorithm>
 #include <chrono>
+#include <utility>
 #include <vector>
 
 namespace views {
@@ -334,9 +335,9 @@ std::pair<int, int> CountLinePixels(FlatDataSource& data_source) {
   RenderWidget(graph);
   const QImage plot = pane->plot().grab().toImage();
   const int middle = plot.width() / 2;
-  const std::pair result{CountPixels(plot, qRgb(0, 0, 255), 0, middle),
-                         CountPixels(plot, qRgb(0, 0, 255), middle + 10,
-                                     plot.width())};
+  const std::pair result{
+      CountPixels(plot, qRgb(0, 0, 255), 0, middle),
+      CountPixels(plot, qRgb(0, 0, 255), middle + 10, plot.width())};
   graph.DeleteAllPanes();
   return result;
 }
@@ -365,6 +366,133 @@ TEST_F(GraphRenderingTest, AnUncertainStretchIsNotSolid) {
   EXPECT_EQ(left, solid_left);
   EXPECT_LT(right, solid_right);
   EXPECT_GT(right, solid_right / 4);
+}
+
+// Shows `points`, on axes from 0 to 100, as a blue line two pixels wide without
+// dots, and returns the picture of the plot.
+QImage GrabLine(std::vector<GraphPoint> points, bool stepped) {
+  class Source : public TestDataSource {
+   public:
+    explicit Source(std::vector<GraphPoint> points) {
+      points_ = std::move(points);
+    }
+  };
+  for (GraphPoint& point : points)
+    point.good = true;
+  Source source{std::move(points)};
+
+  Graph graph;
+  auto* pane = graph.AddPane();
+  auto* line = pane->plot().AddLine(source);
+  line->SetColor(QColor{0, 0, 255});
+  line->SetLineWeight(2);
+  line->set_stepped(stepped);
+  line->set_dots_shown(false);
+  graph.horizontal_axis().SetTimeFit(false);
+  graph.horizontal_axis().SetRange({0, 100});
+  pane->vertical_axis().SetRange({0, 100});
+  RenderWidget(graph);
+  const QImage image = pane->plot().grab().toImage();
+  graph.DeleteAllPanes();
+  return image;
+}
+
+// The middle of the line in column `x`: the mean row, weighted by how blue each
+// pixel is. Negative if the line is not there.
+double GetLineCentre(const QImage& image, int x) {
+  double sum = 0;
+  double weight_sum = 0;
+  // The last row is the plot's frame.
+  for (int y = 0; y < image.height() - 1; ++y) {
+    const QRgb pixel = image.pixel(x, y);
+    // Zero for the greys of the background and the grid.
+    const double weight = qBlue(pixel) - qRed(pixel);
+    sum += weight * y;
+    weight_sum += weight;
+  }
+  return weight_sum > 0 ? sum / weight_sum : -1;
+}
+
+// Pixels that are partly covered by the line.
+int CountBlendedPixels(const QImage& image) {
+  int count = 0;
+  for (int y = 0; y < image.height(); ++y) {
+    for (int x = 0; x < image.width(); ++x) {
+      const QRgb pixel = image.pixel(x, y);
+      if (qBlue(pixel) != qRed(pixel) && pixel != qRgb(0, 0, 255))
+        ++count;
+    }
+  }
+  return count;
+}
+
+// The highest and the lowest row the line reaches.
+std::pair<int, int> GetLineRows(const QImage& image) {
+  int top = image.height();
+  int bottom = -1;
+  for (int y = 0; y < image.height(); ++y) {
+    for (int x = 0; x < image.width(); ++x) {
+      if (qBlue(image.pixel(x, y)) != qRed(image.pixel(x, y))) {
+        top = std::min(top, y);
+        bottom = y;
+      }
+    }
+  }
+  return {top, bottom};
+}
+
+TEST_F(GraphRenderingTest, ASlopeOfManyPointsIsStraight) {
+  std::vector<GraphPoint> points;
+  for (int i = 0; i <= 150; ++i)
+    points.emplace_back(i / 1.5, 40 + i / 15.0);
+  const QImage image = GrabLine(std::move(points), /*stepped=*/false);
+
+  // Points rounded to whole pixels leave the line by up to half a pixel, and
+  // the line between them is a staircase on top of that.
+  const int left = image.width() / 10;
+  const int right = image.width() * 9 / 10;
+  const double left_centre = GetLineCentre(image, left);
+  const double right_centre = GetLineCentre(image, right);
+  ASSERT_GT(left_centre, right_centre + 10);
+  for (int x = left; x <= right; ++x) {
+    const double expected = left_centre + (right_centre - left_centre) *
+                                              (x - left) / (right - left);
+    EXPECT_NEAR(GetLineCentre(image, x), expected, 0.25) << "x = " << x;
+  }
+}
+
+TEST_F(GraphRenderingTest, SteppedLinesAreNotBlurred) {
+  const QImage image =
+      GrabLine({{0, 20.3}, {33.3, 51.7}, {66.6, 35.1}, {100, 80}},
+               /*stepped=*/true);
+  EXPECT_GT(CountPixels(image, qRgb(0, 0, 255), 0, image.width()), 300);
+  EXPECT_EQ(CountBlendedPixels(image), 0);
+}
+
+TEST_F(GraphRenderingTest, AConstantValueIsNotBlurred) {
+  for (double value : {20.3, 51.7, 35.1}) {
+    const QImage image =
+        GrabLine({{-10, value}, {50, value}, {110, value}}, /*stepped=*/false);
+    EXPECT_GT(CountPixels(image, qRgb(0, 0, 255), 0, image.width()), 300);
+    EXPECT_EQ(CountBlendedPixels(image), 0) << value;
+  }
+}
+
+// Only some of the points in one column of pixels are drawn, and the extremes
+// have to be among them.
+TEST_F(GraphRenderingTest, ALongHistoryKeepsItsPeaks) {
+  std::vector<GraphPoint> points;
+  for (int i = 0; i < 10000; ++i)
+    points.emplace_back(i / 100.0, 50);
+  points[5005].y = 90;
+  points[5008].y = 10;
+  const QImage image = GrabLine(std::move(points), /*stepped=*/false);
+
+  const auto [top, bottom] = GetLineRows(image);
+  const QImage high = GrabLine({{-10, 90}, {110, 90}}, /*stepped=*/false);
+  const QImage low = GrabLine({{-10, 10}, {110, 10}}, /*stepped=*/false);
+  EXPECT_NEAR(top, GetLineRows(high).first, 1);
+  EXPECT_NEAR(bottom, GetLineRows(low).second, 1);
 }
 
 // The canvas used to be hardwired to Qt::white in the constructor, which left a
