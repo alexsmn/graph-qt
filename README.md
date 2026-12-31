@@ -84,6 +84,10 @@ cmake -S . -B build/system-qt -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build/system-qt
 ```
 
+On Linux, the Qt that `vcpkg.json` describes cannot open windows: it has no
+`xcb` platform plugin. Set `QT_QPA_PLATFORM=offscreen` for `ctest`, and use a Qt
+of your own, as above, to run the demo and the example.
+
 On Windows, run from a Visual Studio Developer Command Prompt so `cl.exe` is on
 `PATH`. Other machine-specific settings, such as the target triplet or a
 compiler launcher, go in `.scada-local.cmake` beside `build-support/`; see
