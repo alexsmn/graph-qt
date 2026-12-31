@@ -34,8 +34,31 @@ You need CMake 3.27, Qt 6 and a C++23 compiler. Your own code can stay on C++20.
 
 A copy inside your repository works too: replace the `FetchContent` lines with
 `add_subdirectory(third_party/graph-qt)`. The directory may have any name; the
-headers are always included as `"graph_qt/graph.h"`. Either way the unit tests
-and the examples are not built, and GoogleTest is not needed.
+headers are always included as `"graph_qt/graph.h"`. Either way the unit tests,
+the demo and the examples are not built, and GoogleTest is not needed.
+
+### Use an installed copy
+
+Build and install the library once:
+
+```bash
+git clone https://github.com/alexsmn/graph-qt.git
+cmake -S graph-qt -B graph-qt/build/install -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/qt \
+  -DGRAPH_QT_BUILD_TESTS=OFF
+cmake --build graph-qt/build/install
+cmake --install graph-qt/build/install --prefix /path/to/graph_qt
+```
+
+Then find it from your project, with both paths in `CMAKE_PREFIX_PATH`:
+
+```cmake
+find_package(graph_qt 0.1 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE graph_qt::graph_qt)
+```
+
+The package finds Qt Widgets itself. Use the same Qt as for the build, or a
+newer Qt 6.
 
 ## Your first chart
 

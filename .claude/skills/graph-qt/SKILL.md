@@ -15,7 +15,7 @@ the headers.
 
 ## Add it to a build
 
-There is no install step, package or release: build it from source. It needs
+Build it from source, as part of your project or installed beforehand. It needs
 CMake 3.27+, Qt 6 Widgets and C++20 or later (the library compiles itself as
 C++23).
 
@@ -36,11 +36,19 @@ FetchContent_Declare(graph_qt
 FetchContent_MakeAvailable(graph_qt)
 ```
 
+Or, from a copy installed with `cmake --install` (README.md, "Use an installed
+copy"):
+
+```cmake
+find_package(graph_qt 0.1 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE graph_qt::graph_qt)
+```
+
 - The CMake target and the include prefix are `graph_qt`, whatever the directory
   is called: `#include "graph_qt/graph.h"`.
-- `EXCLUDE_FROM_ALL` skips the demo application, which is otherwise built.
-- `GRAPH_QT_BUILD_TESTS` and `GRAPH_QT_BUILD_EXAMPLES` are off in a consuming
-  project, so GoogleTest is not needed.
+- `GRAPH_QT_BUILD_TESTS`, `GRAPH_QT_BUILD_EXAMPLES`, `GRAPH_QT_BUILD_DEMO` and
+  `GRAPH_QT_INSTALL` are off in a consuming project, so GoogleTest is not
+  needed.
 - With vcpkg, list `qtbase` (feature `widgets`) in your own `vcpkg.json`; the
   library's manifest is not read when it is a subdirectory.
 
