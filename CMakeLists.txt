@@ -19,7 +19,7 @@ unset(_scada_parent)
 
 scada_product_prologue()
 
-project(graph_qt)
+project(graph_qt VERSION 0.1.0)
 
 scada_product_base()
 
@@ -66,7 +66,7 @@ endif()
 # graph_qt/ of one-line headers, each including the real one. Forwarding
 # headers rather than a symlink, which Windows does not let every user create.
 set(GRAPH_QT_INCLUDE_ROOT "${CMAKE_CURRENT_BINARY_DIR}/include")
-foreach(_graph_qt_header IN ITEMS
+set(GRAPH_QT_PUBLIC_HEADERS
     graph.h
     graph_axis.h
     graph_cursor.h
@@ -78,8 +78,10 @@ foreach(_graph_qt_header IN ITEMS
     horizontal_scroll_bar_controller.h
     model/graph_data_source.h
     model/graph_range.h
-    model/graph_types.h
-    test/test_data_source.h)
+    model/graph_types.h)
+# test/test_data_source.h is for tests and the demo, and is never installed.
+foreach(_graph_qt_header IN LISTS GRAPH_QT_PUBLIC_HEADERS
+                         ITEMS test/test_data_source.h)
   # Written as is: file(CONFIGURE) would expand an @...@ in the path. Only when
   # the text differs, so that a reconfigure rebuilds nothing.
   set(_graph_qt_forward "${GRAPH_QT_INCLUDE_ROOT}/graph_qt/${_graph_qt_header}")
@@ -125,7 +127,12 @@ target_link_libraries(graph_qt
   graph_qt_model
 )
 
-target_include_directories(graph_qt PUBLIC "${GRAPH_QT_INCLUDE_ROOT}")
+target_include_directories(graph_qt PUBLIC
+  "$<BUILD_INTERFACE:${GRAPH_QT_INCLUDE_ROOT}>")
+
+# The name find_package() gives the installed library, so that a project links
+# the same target whichever way it gets graph_qt.
+add_library(graph_qt::graph_qt ALIAS graph_qt)
 
 set_property(TARGET graph_qt PROPERTY AUTOMOC ON)
 
@@ -146,9 +153,36 @@ if(GRAPH_QT_BUILD_TESTS)
   add_test(NAME graph_qt_unittests COMMAND graph_qt_unittests
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   )
+
+  # Installs this build and has a project outside it find, link and run the
+  # result. Not on Windows, where it has never been run.
+  if(PROJECT_IS_TOP_LEVEL AND NOT WIN32)
+    add_test(NAME graph_qt_package COMMAND "${CMAKE_COMMAND}"
+      "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+      "-DCONFIG=$<CONFIG>"
+      "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+      "-DTOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+      "-DVCPKG_INSTALLED_DIR=${VCPKG_INSTALLED_DIR}"
+      "-DVCPKG_TARGET_TRIPLET=${VCPKG_TARGET_TRIPLET}"
+      "-DPREFIX_PATH=${CMAKE_PREFIX_PATH}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/test/package/run_test.cmake")
+  endif()
 endif()
 
-add_subdirectory(app)
+# On for a build of this product itself; off for a project that adds the
+# library to its own build, unless it asks for the install rules too.
+option(GRAPH_QT_INSTALL "Generate the graph_qt install rules"
+  ${PROJECT_IS_TOP_LEVEL})
+if(GRAPH_QT_INSTALL)
+  include(cmake/GraphQtInstall.cmake)
+endif()
+
+# On for a build of this product itself, and off for every consumer.
+option(GRAPH_QT_BUILD_DEMO "Build the graph_qt_tester demo application"
+  ${PROJECT_IS_TOP_LEVEL})
+if(GRAPH_QT_BUILD_DEMO)
+  add_subdirectory(app)
+endif()
 
 # The programs README.md points at. On for a build of this product itself, so
 # that they cannot stop compiling unnoticed; off for every consumer.

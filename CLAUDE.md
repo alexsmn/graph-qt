@@ -183,8 +183,10 @@ one exists because a drifted-from version destroyed two tracked baselines.
 Do not use `file(GLOB ...)` in CMakeLists.txt. List source files explicitly to ensure proper rebuild detection when files are added or removed.
 
 **A new header goes in two lists in the root `CMakeLists.txt`**: the library's
-sources and the loop that generates `<build>/include/graph_qt/`. That generated
-directory is the only include root, so that `"graph_qt/<header>"` resolves
+sources and `GRAPH_QT_PUBLIC_HEADERS`, from which `<build>/include/graph_qt/` is
+generated and the installed headers are taken. A header for tests only goes
+beside `test/test_data_source.h` in the loop below that list instead. The
+generated directory is the only include root of a build, so that `"graph_qt/<header>"` resolves
 whatever the checkout directory is called (the public clone is `graph-qt`).
 
 **`GRAPH_QT_BUILD_TESTS`** is on for a standalone build, and
@@ -192,8 +194,16 @@ whatever the checkout directory is called (the public clone is `graph-qt`).
 It is off for any other project that calls `add_subdirectory()`, which then
 needs no GoogleTest.
 
-**`GRAPH_QT_BUILD_EXAMPLES`** builds `examples/`, on for a standalone build and
-off for every consumer. `examples/live_trend.cpp` is the program `README.md` and
+**`GRAPH_QT_INSTALL`** adds the install rules and the CMake package
+(`cmake/GraphQtInstall.cmake`): `find_package(graph_qt CONFIG)` then provides
+`graph_qt::graph_qt`, which is also an alias in a source build. The
+`graph_qt_package` test installs the build and has the separate project in
+`test/package/` use it; it does not run on Windows, where it was never tried.
+The version is in two places, `project()` and `vcpkg.json`.
+
+**`GRAPH_QT_BUILD_DEMO`** builds `graph_qt_tester` and
+**`GRAPH_QT_BUILD_EXAMPLES`** builds `examples/`. All three are on for a
+standalone build and off for every consumer. `examples/live_trend.cpp` is the program `README.md` and
 the agent skill both point at; there is one copy.
 
 ### The tests run offscreen on macOS

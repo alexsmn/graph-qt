@@ -5,7 +5,8 @@ add_library(graph_qt_model STATIC
   graph_types.h
 )
 
-target_include_directories(graph_qt_model PUBLIC "${GRAPH_QT_INCLUDE_ROOT}")
+target_include_directories(graph_qt_model PUBLIC
+  "$<BUILD_INTERFACE:${GRAPH_QT_INCLUDE_ROOT}>")
 
 # The headers default a comparison operator, which a consumer still on C++17
 # compiles only as a compiler extension.
