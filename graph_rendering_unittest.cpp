@@ -17,6 +17,7 @@
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QFileInfo>
+#include <QFont>
 #include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
@@ -158,6 +159,11 @@ class GraphRenderingTest : public ::testing::Test {
   void SetUp() override {
     QApplication::setStyle("Fusion");
     QApplication::setPalette(QApplication::style()->standardPalette());
+    // Kerning needs a Qt built with HarfBuzz: this library's own CI has none,
+    // a product that consumes it does. With kerning off both draw one image.
+    QFont font = QApplication::font();
+    font.setKerning(false);
+    QApplication::setFont(font);
     testdata_path_ = GetTestDataPath();
   }
 
