@@ -1,3 +1,4 @@
+// ccache:disable -- __FILE__ below must stay an absolute path.
 #include "graph_qt/graph.h"
 
 #include "graph_qt/graph_axis.h"
