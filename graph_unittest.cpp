@@ -1097,6 +1097,67 @@ TEST_F(GraphMouseTest, PointsWithoutAValueDoNotAffectTheScale) {
   pane_->plot().DeleteAllLines();
 }
 
+TEST_F(GraphMouseTest, AClickOnAnAxisAddsACursor) {
+  for (GraphAxis* axis : {&axis_, &pane_->vertical_axis()}) {
+    axis->SetRange({0, 100});
+    Click(*axis, {10, 10});
+    ASSERT_EQ(axis->cursors().size(), 1u);
+    EXPECT_EQ(graph_.selected_cursor(), &axis->cursors().front());
+    graph_.SelectCursor(nullptr);
+  }
+}
+
+TEST_F(GraphMouseTest, ASecondClickLetsTheCursorGo) {
+  Click(axis_, {300, 10});
+  Click(axis_, {300, 10});
+  EXPECT_EQ(axis_.cursors().size(), 1u);
+  EXPECT_EQ(graph_.selected_cursor(), nullptr);
+
+  Click(axis_, {600, 10});
+  EXPECT_EQ(axis_.cursors().size(), 2u);
+}
+
+TEST_F(GraphMouseTest, AClickOnACursorLabelSelectsIt) {
+  const GraphCursor& cursor = axis_.AddCursor(axis_.ConvertScreenToValue(300));
+  Click(axis_, {305, 10});
+  EXPECT_EQ(graph_.selected_cursor(), &cursor);
+  EXPECT_EQ(axis_.cursors().size(), 1u);
+}
+
+TEST_F(GraphMouseTest, TheSelectedCursorFollowsTheMouse) {
+  Click(axis_, {300, 10});
+  SendMouse(axis_, QEvent::MouseMove, {500, 10}, Qt::NoButton, Qt::NoButton);
+  EXPECT_EQ(axis_.cursors().front().position_, axis_.ConvertScreenToValue(500));
+}
+
+// A drag that began by letting a cursor go was measured from the place of an
+// earlier one.
+TEST_F(GraphMouseTest, ADragAfterACursorIsLetGoStartsWhereItWasPressed) {
+  Click(axis_, {300, 10});
+  const QPointF positions[] = {{700, 10}, {701, 10}};
+  Drag(axis_, positions);
+  EXPECT_NEAR(axis_.range().low(), 0, 0.2);
+  EXPECT_EQ(axis_.cursors().size(), 1u);
+}
+
+TEST_F(GraphMouseTest, APressIsReportedToTheControllerOnce) {
+  TestGraphController controller;
+  graph_.set_controller(&controller);
+  for (const quint64 timestamp : {1000, 2000, 3000}) {
+    QMouseEvent press{QEvent::MouseButtonPress,
+                      QPointF{100, 100},
+                      pane_->plot().mapToGlobal(QPointF{100, 100}),
+                      Qt::LeftButton,
+                      Qt::LeftButton,
+                      Qt::NoModifier};
+    press.setTimestamp(timestamp);
+    QApplication::sendEvent(&pane_->plot(), &press);
+  }
+  EXPECT_EQ(controller.activation_count, 3);
+  EXPECT_EQ(controller.selection_count, 1);
+  graph_.set_controller(nullptr);
+}
+
 TEST_F(GraphMouseTest, AConstantValueIsInTheMiddleOfAScale) {
   for (const double value : {50.0, -3.0, 0.0, 1e-20}) {
     SeriesDataSource data_source{{value, value, value}};

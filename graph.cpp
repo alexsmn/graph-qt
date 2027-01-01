@@ -114,7 +114,7 @@ Graph::~Graph() {
 
 bool Graph::eventFilter(QObject* object, QEvent* event) {
   if (event->type() == QEvent::MouseButtonPress) {
-    NotifyActivated(*event);
+    NotifyActivated(*static_cast<const QMouseEvent*>(event));
   }
 
   return QFrame::eventFilter(object, event);
@@ -372,12 +372,16 @@ void Graph::AddPane(GraphPane& pane) {
   splitter_->addWidget(&pane);
 }
 
-void Graph::NotifyActivated(const QEvent& event) {
-  if (&event == last_activation_event_) {
+void Graph::NotifyActivated(const QMouseEvent& event) {
+  // Qt passes a press that a widget ignores on to its parent as a new event
+  // with the same time. An event made by a program may have no time, and is
+  // then not recognised.
+  if (event.timestamp() != 0 &&
+      event.timestamp() == last_activation_timestamp_) {
     return;
   }
 
-  last_activation_event_ = &event;
+  last_activation_timestamp_ = event.timestamp();
 
   if (controller_) {
     controller_->OnGraphActivated();

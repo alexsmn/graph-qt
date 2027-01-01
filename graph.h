@@ -127,7 +127,8 @@ class Graph : public QFrame {
   using ZoomingHistory = std::deque<ZoomingHistoryItem>;
 
   void InvalidateCursor(const GraphCursor& cursor);
-  void NotifyActivated(const QEvent& event);
+  // Tells the controller about a press of a mouse button, once for each.
+  void NotifyActivated(const QMouseEvent& event);
   void InstallActivationFilter(QWidget& widget);
 
   void OnHorizontalAxisRangeChanged();
@@ -154,7 +155,8 @@ class Graph : public QFrame {
   std::unique_ptr<HorizontalScrollBarController>
       horizontal_scroll_bar_controller_;
 
-  const QEvent* last_activation_event_ = nullptr;
+  // The time of the last press reported to the controller.
+  quint64 last_activation_timestamp_ = 0;
 
   // TODO: Remove friends.
   friend class GraphAxis;

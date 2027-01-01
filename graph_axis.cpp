@@ -612,6 +612,10 @@ void GraphAxis::mousePressEvent(QMouseEvent* event) {
     return;
   }
 
+  last_point_ = event->pos();
+  // Set when the release of the button must not add a cursor.
+  moved_ = true;
+
   if (graph_->selected_cursor_) {
     graph_->SelectCursor(nullptr);
     return;
@@ -624,7 +628,6 @@ void GraphAxis::mousePressEvent(QMouseEvent* event) {
   }
 
   moved_ = false;
-  last_point_ = event->pos();
 }
 
 void GraphAxis::mouseMoveEvent(QMouseEvent* event) {
