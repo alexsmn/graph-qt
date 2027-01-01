@@ -22,6 +22,7 @@
 #include <QStyle>
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -324,11 +325,13 @@ class FlatDataSource : public TestDataSource {
 };
 
 // Pixels of the line's colour in the left and right halves of the plot.
-std::pair<int, int> CountLinePixels(FlatDataSource& data_source) {
+std::pair<int, int> CountLinePixels(FlatDataSource& data_source,
+                                    bool stepped = true) {
   Graph graph;
   auto* pane = graph.AddPane();
   auto* line = pane->plot().AddLine(data_source);
   line->SetColor(QColor{0, 0, 255});
+  line->set_stepped(stepped);
   graph.horizontal_axis().SetTimeFit(false);
   graph.horizontal_axis().SetRange({0, 100});
   pane->vertical_axis().SetRange({0, 10});
@@ -354,6 +357,20 @@ TEST_F(GraphRenderingTest, NoLineIsDrawnAcrossAGap) {
   EXPECT_GE(left, solid_left);
   // Only what the last point itself may leave at the edge.
   EXPECT_LT(right, solid_right / 4);
+}
+
+TEST_F(GraphRenderingTest, NoLineIsDrawnPastAPointWithoutAValue) {
+  for (const bool stepped : {true, false}) {
+    FlatDataSource unchanged;
+    const auto [solid_left, solid_right] = CountLinePixels(unchanged, stepped);
+    ASSERT_GT(solid_left, 50);
+
+    FlatDataSource unknown;
+    unknown.point(1).y = std::numeric_limits<double>::quiet_NaN();
+    const auto [left, right] = CountLinePixels(unknown, stepped);
+    EXPECT_LT(left, solid_left / 4);
+    EXPECT_LT(right, solid_right / 4);
+  }
 }
 
 TEST_F(GraphRenderingTest, AnUncertainStretchIsNotSolid) {

@@ -252,6 +252,22 @@ std::vector<QLineF> MakeSegments(std::span<const QPointF> points,
   return builder.segments();
 }
 
+// Whether `point` has a place on the plot.
+bool IsFinite(const GraphPoint& point) {
+  return std::isfinite(point.x) && std::isfinite(point.y);
+}
+
+// Gets the next point that has a place on the plot. Returns false if there is
+// none.
+bool EnumNextFinite(PointEnumerator& points, GraphPoint& point) {
+  while (points.EnumNext(point)) {
+    if (IsFinite(point)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Draws the line through `points`: with `good_pen` from a good point to the
 // next one, with `bad_pen` from a bad one, and not at all from a gap.
 void DrawJoinedPoints(QPainter& painter,
@@ -399,7 +415,7 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
 
   GraphPoint value;
   auto point_enum = data_source_->EnumPoints(x1, x2, true, true);
-  if (point_enum && point_enum->EnumNext(value)) {
+  if (point_enum && EnumNextFinite(*point_enum, value)) {
     // select pen
     QPen solid_pen(brush, line_weight_,
                    dashed() ? Qt::DashLine : Qt::SolidLine);
@@ -421,7 +437,19 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
     }
     painter.setPen(value.good ? solid_pen : dash_pen);
 
+    // No line is drawn from the last point, because of a gap or of a point
+    // that has no place on the plot.
+    bool last_break = last_gap;
+
     while (point_enum->EnumNext(value)) {
+      if (!IsFinite(value)) {
+        last_break = true;
+        if (!joined_points.empty()) {
+          joined_points.back().gap = true;
+        }
+        continue;
+      }
+
       // current point
       QPoint point(ValueToX(value.x), ValueToY(value.y));
       /*if (smooth()) {
@@ -429,7 +457,7 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
       } else*/
       if (!stepped()) {
         joined_points.push_back({PointToScreen(value), value.good, value.gap});
-      } else if (!last_gap) {
+      } else if (!last_break) {
         QPoint corner_point(point.x(), last_point.y());
         painter.drawLine(last_point, corner_point);
         painter.drawLine(corner_point, point);
@@ -451,6 +479,7 @@ void GraphLine::Draw(QPainter& painter, const QRect& rect) {
         gap_points.push_back(point);
       }
       last_gap = value.gap;
+      last_break = value.gap;
     }
 
     // Draw last dot.
@@ -559,7 +588,7 @@ bool GraphLine::GetNearestPoint(const QPoint& screen_point,
   }
 
   GraphPoint point;
-  if (!point_enum->EnumNext(point)) {
+  if (!EnumNextFinite(*point_enum, point)) {
     return false;
   }
 
@@ -567,7 +596,7 @@ bool GraphLine::GetNearestPoint(const QPoint& screen_point,
   int min_distance = CalcPointDistance(p, screen_point);
   data_point = point;
 
-  while (point_enum->EnumNext(point)) {
+  while (EnumNextFinite(*point_enum, point)) {
     QPoint p(ValueToX(point.x), ValueToY(point.y));
     int distance = CalcPointDistance(p, screen_point);
     if (distance < min_distance) {

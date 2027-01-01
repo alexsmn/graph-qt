@@ -16,8 +16,10 @@
 #include <QMouseEvent>
 #include <QSplitter>
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <span>
@@ -939,6 +941,169 @@ TEST(TickTest, DayTicksStayOnMidnightWhenTheClockChanges) {
                                    LocalSeconds(2026, 4, 2, 0, 0)}));
 }
 #endif
+
+// A history of `ys` a second apart, from x = 0.
+class SeriesDataSource : public GraphDataSource {
+ public:
+  explicit SeriesDataSource(std::vector<double> ys) {
+    for (const double y : ys) {
+      Append(y);
+    }
+  }
+
+  void Append(double y) {
+    GraphPoint point{static_cast<double>(points_.size()), y};
+    point.good = true;
+    points_.push_back(point);
+    if (observer_) {
+      observer_->OnDataSourceCurrentValueChanged();
+      observer_->OnDataSourceHistoryChanged();
+    }
+  }
+
+  double GetCurrentValue() const override {
+    return points_.empty() ? kGraphUnknownValue : points_.back().y;
+  }
+
+  std::unique_ptr<PointEnumerator> EnumPoints(
+      double from,
+      double to,
+      bool include_left_bound,
+      bool include_right_bound) override {
+    const auto first =
+        std::ranges::lower_bound(points_, from, {}, &GraphPoint::x);
+    const auto last =
+        std::ranges::upper_bound(first, points_.end(), to, {}, &GraphPoint::x);
+    return std::make_unique<TestPointEnumerator>(
+        std::span<const GraphPoint>{first, last});
+  }
+
+  GraphRange GetHorizontalRange() const override {
+    return points_.empty() ? GraphRange{}
+                           : GraphRange{points_.front().x, points_.back().x};
+  }
+
+ private:
+  std::vector<GraphPoint> points_;
+};
+
+constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
+// Sends `widget` a mouse event at `position`.
+void SendMouse(QWidget& widget,
+               QEvent::Type type,
+               const QPointF& position,
+               Qt::MouseButton button,
+               Qt::MouseButtons buttons) {
+  QMouseEvent event{type,   position, widget.mapToGlobal(position),
+                    button, buttons,  Qt::NoModifier};
+  QApplication::sendEvent(&widget, &event);
+}
+
+void Click(QWidget& widget, const QPointF& position) {
+  SendMouse(widget, QEvent::MouseButtonPress, position, Qt::LeftButton,
+            Qt::LeftButton);
+  SendMouse(widget, QEvent::MouseButtonRelease, position, Qt::LeftButton,
+            Qt::NoButton);
+}
+
+// Presses the left button at the first of `positions`, moves the mouse over
+// the others and releases the button at the last one.
+void Drag(QWidget& widget, std::span<const QPointF> positions) {
+  SendMouse(widget, QEvent::MouseButtonPress, positions.front(), Qt::LeftButton,
+            Qt::LeftButton);
+  for (const QPointF& position : positions.subspan(1)) {
+    SendMouse(widget, QEvent::MouseMove, position, Qt::NoButton,
+              Qt::LeftButton);
+  }
+  SendMouse(widget, QEvent::MouseButtonRelease, positions.back(),
+            Qt::LeftButton, Qt::NoButton);
+}
+
+// A shown graph with one pane, so that its widgets have their sizes.
+class GraphMouseTest : public Test {
+ protected:
+  GraphMouseTest() {
+    graph_.resize(900, 500);
+    graph_.show();
+    QCoreApplication::processEvents();
+    axis_.SetRange({0, 100});
+  }
+
+  Graph graph_;
+  GraphPane* const pane_ = graph_.AddPane();
+  GraphAxis& axis_ = graph_.horizontal_axis();
+};
+
+TEST_F(GraphMouseTest, DraggingThePlotMovesTheRange) {
+  QWidget& plot = pane_->plot();
+  const QPointF positions[] = {{400, 100}, {300, 100}, {200, 100}};
+  Drag(plot, positions);
+  EXPECT_NEAR(axis_.range().low(), 100 * 200.0 / plot.width(), 1e-9);
+  EXPECT_NEAR(axis_.range().delta(), 100, 1e-9);
+}
+
+TEST_F(GraphMouseTest, DraggingThePlotStopsAtTheNewestData) {
+  SeriesDataSource data_source{std::vector<double>(111)};
+  pane_->plot().AddLine(data_source);
+  axis_.SetRange({0, 100});
+  const QPointF forward[] = {{800, 100}, {400, 100}, {100, 100}};
+  Drag(pane_->plot(), forward);
+  EXPECT_NEAR(axis_.range().high(), 110, 1e-9);
+
+  // A range that is already past the data goes back without a jump.
+  axis_.SetRange({100, 200});
+  const QPointF back[] = {{400, 100}, {401, 100}};
+  Drag(pane_->plot(), back);
+  EXPECT_NEAR(axis_.range().high(), 200, 1);
+  pane_->plot().DeleteAllLines();
+}
+
+TEST_F(GraphMouseTest, DraggingTheTimeAxisStretchesTheRange) {
+  const QPointF positions[] = {{400, 5}, {500, 5}};
+  Drag(axis_, positions);
+  EXPECT_LT(axis_.range().low(), -5);
+  EXPECT_EQ(axis_.range().high(), 100);
+}
+
+// The low bound came out above the high one.
+TEST_F(GraphMouseTest, DraggingTheTimeAxisFarKeepsARange) {
+  const QPointF positions[] = {{800, 5}, {-5000, 5}};
+  for (int i = 0; i < 100; ++i) {
+    Drag(axis_, positions);
+    ASSERT_LT(axis_.range().low(), axis_.range().high());
+    ASSERT_FALSE(axis_.range().empty());
+  }
+  EXPECT_EQ(axis_.range().high(), 100);
+
+  // The way back is open.
+  const double delta = axis_.range().delta();
+  const QPointF back[] = {{100, 5}, {800, 5}};
+  Drag(axis_, back);
+  EXPECT_GT(axis_.range().delta(), delta);
+}
+
+TEST_F(GraphMouseTest, PointsWithoutAValueDoNotAffectTheScale) {
+  SeriesDataSource data_source{{kNan, 3, kInfinity, 7, -kInfinity, kNan}};
+  pane_->plot().AddLine(data_source);
+  EXPECT_EQ(pane_->vertical_axis().range(), GraphRange(3, 7));
+  EXPECT_FALSE(graph_.grab().isNull());
+
+  GraphPoint nearest;
+  EXPECT_TRUE(pane_->plot().primary_line()->GetNearestPoint(
+      QPoint{0, 0}, nearest, /*max_distance=*/10000));
+  EXPECT_TRUE(std::isfinite(nearest.y));
+  pane_->plot().DeleteAllLines();
+}
+
+TEST_F(GraphMouseTest, AHistoryWithoutValuesHasNoScale) {
+  SeriesDataSource data_source{{kNan, kNan}};
+  pane_->plot().AddLine(data_source);
+  EXPECT_TRUE(pane_->vertical_axis().range().empty());
+  EXPECT_FALSE(graph_.grab().isNull());
+  pane_->plot().DeleteAllLines();
+}
 
 }  // namespace
 

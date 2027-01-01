@@ -8,6 +8,8 @@ using GraphValue = double;
 
 const GraphValue kGraphUnknownValue = std::numeric_limits<GraphValue>::min();
 
+// A point whose `x` or `y` is not a finite number is not drawn, and the line is
+// broken there.
 struct GraphPoint {
   GraphPoint() = default;
   GraphPoint(GraphValue x, GraphValue y) : x(x), y(y) {}

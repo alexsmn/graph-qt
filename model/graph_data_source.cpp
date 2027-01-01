@@ -2,7 +2,9 @@
 
 #include "graph_qt/model/graph_types.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace views {
 
@@ -18,23 +20,19 @@ GraphRange GraphDataSource::CalculateAutoRange(double x1, double x2) {
     return GraphRange();
   }
 
+  double low = std::numeric_limits<double>::infinity();
+  double high = -low;
+
   GraphPoint point;
-  if (!point_enum->EnumNext(point)) {
-    return GraphRange();
-  }
-
-  double low = point.y;
-  double high = point.y;
-
   while (point_enum->EnumNext(point)) {
-    if (point.y < low) {
-      low = point.y;
-    } else if (point.y > high) {
-      high = point.y;
+    // A point without a value has no place on the axis.
+    if (std::isfinite(point.y)) {
+      low = std::min(low, point.y);
+      high = std::max(high, point.y);
     }
   }
 
-  return GraphRange(low, high);
+  return low <= high ? GraphRange(low, high) : GraphRange();
 }
 
 QString GraphDataSource::GetYAxisLabel(double value) const {

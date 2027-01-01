@@ -10,7 +10,6 @@
 #include <QPainter>
 #include <QToolTip>
 #include <algorithm>
-#include <limits>
 
 QRect MakeRectFromPoints(const QPoint& a, const QPoint& b) {
   return QRect(std::min(a.x(), b.x()), std::min(a.y(), b.y()),
@@ -190,11 +189,11 @@ void GraphPlot::mouseMoveEvent(QMouseEvent* e) {
     case STATE_PANNING:
       if (delta.x()) {
         const GraphRange& range = horizontal_axis_->range();
-        auto scroll_range_high = horizontal_axis_->scroll_range().high();
+        const GraphRange& scroll_range = horizontal_axis_->scroll_range();
         double dt = -delta.x() * range.delta() / width();
-        if (scroll_range_high != std::numeric_limits<double>::max() &&
-            range.high() + dt > scroll_range_high) {
-          dt = scroll_range_high - range.high();
+        // Not past the newest data, if there is any.
+        if (dt > 0 && !scroll_range.empty()) {
+          dt = std::min(dt, std::max(0.0, scroll_range.high() - range.high()));
         }
 
         GraphRange new_range = range;

@@ -48,6 +48,15 @@ constexpr double kWeekStep = 7 * kDayStep;
 constexpr double kMonthStep = 30 * kDayStep;
 constexpr double kYearStep = 365 * kDayStep;
 
+// Rounds `distance` down. A point far outside a deeply zoomed range is further
+// away than an int can hold, and is moved nearer.
+int ToPixels(double distance) {
+  constexpr double kMaxDistance = 1e7;
+  return std::isnan(distance) ? 0
+                              : static_cast<int>(std::floor(std::clamp(
+                                    distance, -kMaxDistance, kMaxDistance)));
+}
+
 // The fewest pixels between two ticks.
 constexpr int kMinVerticalTickDistance = 30;
 constexpr int kMinHorizontalTickDistance = 50;
@@ -96,6 +105,15 @@ double MinValueTickStep(const GraphRange& range) {
   const double next =
       std::nextafter(value, std::numeric_limits<double>::infinity());
   return RoundUpStep(next - value);
+}
+
+// `low`, or the highest low bound that one step of a drag may give `range`. At
+// least a tenth of the range stays, and never so little that its bounds are
+// the same number.
+double LimitLowBound(const GraphRange& range, double low) {
+  const double min_delta = std::max(
+      range.delta() / 10, std::max(1.0, std::abs(range.high())) * 1e-12);
+  return std::min(low, range.high() - std::min(range.delta(), min_delta));
 }
 
 int ToMonths(double tick_step) {
@@ -491,15 +509,13 @@ int GraphAxis::ConvertValueToScreen(double value) const {
       return draw_rc.bottom();
     }
     return draw_rc.bottom() -
-           static_cast<int>(floor((value - range_.low()) * draw_rc.height() /
-                                  range_.delta()));
+           ToPixels((value - range_.low()) * draw_rc.height() / range_.delta());
   } else {
     if (range_.empty()) {
       return draw_rc.x();
     }
     return draw_rc.x() +
-           static_cast<int>(floor((value - range_.low()) * draw_rc.width() /
-                                  range_.delta()));
+           ToPixels((value - range_.low()) * draw_rc.width() / range_.delta());
   }
 }
 
@@ -608,7 +624,8 @@ void GraphAxis::mouseMoveEvent(QMouseEvent* event) {
 
       int dx = event->x() - last_point_.x();
       double dt = dx * range_.delta() / width();
-      GraphRange range(range_.low() - dt, range_.high(), range_.kind());
+      GraphRange range{LimitLowBound(range_, range_.low() - dt), range_.high(),
+                       range_.kind()};
       graph_->AdjustTimeRange(range);
       SetRange(range);
 
