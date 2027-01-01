@@ -5,7 +5,9 @@
 
 #include <QWidget>
 
+#include <limits>
 #include <list>
+#include <vector>
 
 namespace views {
 
@@ -73,8 +75,13 @@ class GraphAxis : public QWidget {
 
  private:
   friend class GraphLine;
+  friend class GraphPlot;
 
   int GetSize() const;
+
+  // The values of the ticks, in ascending order. The first can be before the
+  // visible part of the axis.
+  std::vector<double> GetTicks() const;
 
   QString GetLabelForValue(double value) const;
 
@@ -118,13 +125,13 @@ class GraphAxis : public QWidget {
 };
 
 // The value-axis grid step for a range `delta` wide drawn over `area_sy`
-// pixels: a 1-2-5-style step (a power of ten, doubled or halved) whose ticks
-// sit about `min` pixels apart.
+// pixels: the smallest of 1, 2 and 5 times a power of ten whose ticks are at
+// least `min` pixels apart.
 double EstimateValueTickStep(int area_sy, double delta, int min);
 
 // The label of a time-axis tick at `val` (seconds since the epoch) on a grid
 // of `tick_step` seconds: a local clock time, or the date for a tick that
-// starts a day.
+// starts a day. On a grid of months or years, the month or the year.
 QString GetTimeAxisLabel(double val, double tick_step);
 
 // The label of a time cursor at `val`: the date and the clock time, at the
@@ -132,7 +139,9 @@ QString GetTimeAxisLabel(double val, double tick_step);
 QString GetTimeCursorLabel(double val, double tick_step);
 
 // The first tick at or before `val` on a grid of `tick_step` seconds. Steps of
-// a minute and longer are aligned to local time.
+// a minute and longer are aligned to local time. Steps of 7 days, of a multiple
+// of 30 days and of a multiple of 365 days stand for weeks, which start on
+// Monday, and for calendar months and years.
 double AlignTimeTick(double val, double tick_step);
 
 }  // namespace views

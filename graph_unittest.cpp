@@ -11,14 +11,18 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDateTime>
+#include <QFontMetrics>
+#include <QImage>
 #include <QMouseEvent>
 #include <QSplitter>
 #include <algorithm>
+#include <ctime>
 #include <iterator>
 #include <memory>
 #include <numeric>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 using namespace ::testing;
@@ -696,6 +700,245 @@ TEST(TimeAxisLabelTest, HourTicksAlignToLocalHours) {
   EXPECT_EQ(AlignTimeTick(LocalSeconds(2026, 4, 16, 1, 0), tick),
             LocalSeconds(2026, 4, 16, 0, 0));
 }
+
+TEST(ValueTickStepTest, StepsAreOneTwoOrFiveTimesAPowerOfTen) {
+  // Each was once the range divided by ten: 7, 9 and 0.3.
+  EXPECT_DOUBLE_EQ(EstimateValueTickStep(450, 70, 30), 5);
+  EXPECT_DOUBLE_EQ(EstimateValueTickStep(450, 90, 30), 10);
+  EXPECT_DOUBLE_EQ(EstimateValueTickStep(450, 3, 30), 0.2);
+}
+
+TEST(ValueTickStepTest, ARangeWithoutAStepGetsOne) {
+  EXPECT_EQ(EstimateValueTickStep(450, 0, 30), 1);
+  EXPECT_EQ(EstimateValueTickStep(0, 10, 30), 1);
+}
+
+// Records the values the axes ask labels for, which are their ticks.
+class TickRecorder : public Graph {
+ public:
+  TickRecorder() { resize(900, 500); }
+
+  QString GetXAxisLabel(double value) const override {
+    ticks_.push_back(value);
+    return Graph::GetXAxisLabel(value);
+  }
+
+  // The ticks of the horizontal axis when it shows `range`.
+  std::vector<double> GetTicks(const GraphRange& range) {
+    horizontal_axis().SetRange(range);
+    ticks_.clear();
+    grab();
+    return ticks_;
+  }
+
+  // The labels of those ticks.
+  std::vector<QString> GetLabels(const GraphRange& range) {
+    std::vector<QString> labels;
+    for (const double tick : GetTicks(range)) {
+      labels.push_back(Graph::GetXAxisLabel(tick));
+    }
+    return labels;
+  }
+
+ private:
+  mutable std::vector<double> ticks_;
+};
+
+// The smallest distance in pixels between two of `ticks`.
+double GetMinDistance(const GraphAxis& axis, std::span<const double> ticks) {
+  double distance = axis.width();
+  for (size_t i = 1; i < ticks.size(); ++i) {
+    distance = std::min(distance, axis.ConvertValueToScreenF(ticks[i]) -
+                                      axis.ConvertValueToScreenF(ticks[i - 1]));
+  }
+  return distance;
+}
+
+TEST(TickTest, LongPeriodsHaveMonthsAndYears) {
+  TickRecorder graph;
+  const double begin = LocalSeconds(2026, 1, 1, 0, 0);
+
+  const std::vector<double> months = graph.GetTicks(
+      {begin, LocalSeconds(2026, 12, 31, 0, 0), GraphRange::TIME});
+  EXPECT_THAT(months, IsSupersetOf({LocalSeconds(2026, 2, 1, 0, 0),
+                                    LocalSeconds(2026, 3, 1, 0, 0),
+                                    LocalSeconds(2026, 12, 1, 0, 0)}));
+  EXPECT_LE(months.size(), 14u);
+
+  EXPECT_THAT(
+      graph.GetLabels(
+          {begin, LocalSeconds(2035, 12, 31, 0, 0), GraphRange::TIME}),
+      IsSupersetOf({QString{"2027"}, QString{"2028"}, QString{"2035"}}));
+}
+
+TEST(TickTest, WeeksStartOnMonday) {
+  TickRecorder graph;
+  const std::vector<double> ticks =
+      graph.GetTicks({LocalSeconds(2026, 1, 1, 0, 0),
+                      LocalSeconds(2026, 3, 1, 0, 0), GraphRange::TIME});
+  // Monday.
+  EXPECT_THAT(ticks, Contains(LocalSeconds(2026, 1, 5, 0, 0)));
+  EXPECT_THAT(ticks, Contains(LocalSeconds(2026, 1, 12, 0, 0)));
+  EXPECT_THAT(ticks, Not(Contains(LocalSeconds(2026, 1, 6, 0, 0))));
+}
+
+TEST(TickTest, TimeLabelsDoNotOverlap) {
+  TickRecorder graph;
+  const double begin = LocalSeconds(2026, 1, 10, 9, 0);
+  const QFontMetrics metrics = graph.horizontal_axis().fontMetrics();
+  // From a tenth of a second to a thousand years.
+  for (double length = 0.1; length < 3e10; length *= 1.3) {
+    const GraphRange range{begin, begin + length, GraphRange::TIME};
+    const std::vector<double> ticks = graph.GetTicks(range);
+    int width = 0;
+    for (const QString& label : graph.GetLabels(range)) {
+      width = std::max(width, metrics.horizontalAdvance(label));
+    }
+    EXPECT_GT(ticks.size(), 2u) << length;
+    EXPECT_GE(GetMinDistance(graph.horizontal_axis(), ticks), width) << length;
+  }
+}
+
+TEST(TickTest, ALinearHorizontalAxisHasDecimalSteps) {
+  TickRecorder graph;
+  graph.GetTicks({0, 1e6});
+  EXPECT_DOUBLE_EQ(graph.horizontal_axis().tick_step(), 1e5);
+  graph.GetTicks({0, 100});
+  EXPECT_DOUBLE_EQ(graph.horizontal_axis().tick_step(), 10);
+}
+
+TEST(TickTest, FractionsOfASecondAreRoundValues) {
+  TickRecorder graph;
+  const std::vector<QString> labels =
+      graph.GetLabels({1.7e9, 1.7e9 + 1, GraphRange::TIME});
+  ASSERT_GT(labels.size(), 5u);
+  for (const QString& label : labels) {
+    EXPECT_TRUE(label.endsWith("00")) << label.toStdString();
+  }
+}
+
+TEST(TickTest, TheFirstTickIsAtOrBeforeTheEdge) {
+  TickRecorder graph;
+  for (const GraphRange& range :
+       {GraphRange{-95, 5}, GraphRange{5, 105},
+        GraphRange{-1e9 - 7, -1e9, GraphRange::TIME}}) {
+    EXPECT_LE(graph.GetTicks(range).front(),
+              graph.horizontal_axis().ConvertScreenToValue(0));
+  }
+}
+
+// The step was less than the distance between two neighbouring doubles, so the
+// painter never got to the next tick.
+TEST(TickTest, LargeValuesAreDrawn) {
+  RangedDataSource data_source{{0, 1, 2}};
+  Graph graph;
+  graph.resize(900, 500);
+  GraphPane* pane = graph.AddPane();
+  graph.horizontal_axis().SetRange({1e16, 1e16 + 4});
+  pane->plot().AddLine(data_source)->SetVerticalRange({1e16, 1e16 + 4});
+  EXPECT_FALSE(graph.grab().isNull());
+
+  graph.horizontal_axis().SetRange({1e16, 1e16 + 4, GraphRange::TIME});
+  EXPECT_FALSE(graph.grab().isNull());
+}
+
+#if !defined(Q_OS_WIN)
+// Makes `zone` the local time zone while it exists.
+class ScopedTimeZone {
+ public:
+  explicit ScopedTimeZone(const char* zone)
+      : old_{qgetenv("TZ")}, was_set_{qEnvironmentVariableIsSet("TZ")} {
+    qputenv("TZ", zone);
+    tzset();
+  }
+
+  ~ScopedTimeZone() {
+    if (was_set_) {
+      qputenv("TZ", old_);
+    } else {
+      qunsetenv("TZ");
+    }
+    tzset();
+  }
+
+ private:
+  const QByteArray old_;
+  const bool was_set_;
+};
+
+TEST(TickTest, HourTicksStayOnEvenHoursWhenTheClockChanges) {
+  const ScopedTimeZone zone{"Europe/Berlin"};
+  TickRecorder graph;
+  // Forward on 29 March, back on 25 October.
+  for (const QDate day : {QDate{2026, 3, 28}, QDate{2026, 10, 24}}) {
+    const double begin =
+        LocalSeconds(day.year(), day.month(), day.day(), 12, 0);
+    const std::vector<double> ticks =
+        graph.GetTicks({begin, begin + 24 * kHour, GraphRange::TIME});
+    EXPECT_GT(ticks.size(), 8u);
+    EXPECT_DOUBLE_EQ(graph.horizontal_axis().tick_step(), 2 * kHour);
+    for (const double tick : ticks) {
+      const QTime time =
+          QDateTime::fromSecsSinceEpoch(static_cast<qint64>(tick)).time();
+      EXPECT_EQ(time.hour() % 2, 0) << time.toString().toStdString();
+      EXPECT_EQ(time.minute(), 0) << time.toString().toStdString();
+    }
+  }
+}
+
+// The local times of the ticks when the axis starts soon after the change, so
+// that the first tick is before it.
+TEST(TickTest, NoTickIsLostAfterTheClockChanges) {
+  const auto get_times = [](const char* zone_name, const QDateTime& utc_begin,
+                            double hours, double step) {
+    const ScopedTimeZone zone{zone_name};
+    TickRecorder graph;
+    const double begin = static_cast<double>(utc_begin.toSecsSinceEpoch());
+    std::vector<std::string> times;
+    for (const double tick :
+         graph.GetTicks({begin, begin + hours * kHour, GraphRange::TIME})) {
+      times.push_back(GetTimeCursorLabel(tick, kHour).toStdString());
+    }
+    EXPECT_DOUBLE_EQ(graph.horizontal_axis().tick_step(), step * kHour);
+    times.resize(std::min<size_t>(times.size(), 5));
+    return times;
+  };
+  const auto utc = [](const char* time) {
+    return QDateTime::fromString(QString::fromLatin1(time), Qt::ISODate);
+  };
+
+  EXPECT_THAT(get_times("Europe/Berlin", utc("2026-03-29T02:30:00Z"), 72, 6),
+              ElementsAre("29.03 00:00", "29.03 06:00", "29.03 12:00",
+                          "29.03 18:00", "30.03 00:00"));
+  EXPECT_THAT(get_times("Europe/Berlin", utc("2026-10-25T03:30:00Z"), 72, 6),
+              ElementsAre("25.10 00:00", "25.10 06:00", "25.10 12:00",
+                          "25.10 18:00", "26.10 00:00"));
+  // Half an hour forward, from 02:00 to 02:30.
+  EXPECT_THAT(
+      get_times("Australia/Lord_Howe", utc("2026-10-03T14:00:00Z"), 11, 1),
+      ElementsAre("04.10 00:00", "04.10 01:00", "04.10 03:00", "04.10 04:00",
+                  "04.10 05:00"));
+  // A quarter of an hour forward at midnight.
+  EXPECT_THAT(get_times("Asia/Kathmandu", utc("1985-12-31T17:30:00Z"), 6, 0.5),
+              ElementsAre("31.12 22:30", "31.12 23:00", "31.12 23:30",
+                          "01.01 00:30", "01.01 01:00"));
+  // Samoa had no 30 December 2011.
+  EXPECT_THAT(get_times("Pacific/Apia", utc("2011-12-28T10:00:00Z"), 240, 24),
+              ElementsAre("27.12 00:00", "28.12 00:00", "29.12 00:00",
+                          "31.12 00:00", "01.01 00:00"));
+}
+
+TEST(TickTest, DayTicksStayOnMidnightWhenTheClockChanges) {
+  const ScopedTimeZone zone{"Europe/Berlin"};
+  TickRecorder graph;
+  const std::vector<double> ticks =
+      graph.GetTicks({LocalSeconds(2026, 3, 25, 0, 0),
+                      LocalSeconds(2026, 4, 3, 0, 0), GraphRange::TIME});
+  EXPECT_THAT(ticks, IsSupersetOf({LocalSeconds(2026, 3, 29, 0, 0),
+                                   LocalSeconds(2026, 3, 30, 0, 0),
+                                   LocalSeconds(2026, 4, 2, 0, 0)}));
+}
+#endif
 
 }  // namespace
 

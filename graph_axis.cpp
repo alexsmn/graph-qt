@@ -4,15 +4,17 @@
 #include "graph_qt/graph_line.h"
 #include "graph_qt/graph_pane.h"
 #include "graph_qt/graph_plot.h"
-#include "graph_qt/graph_time_helper.h"
 #include "graph_qt/model/graph_data_source.h"
 
 #include <QContextMenuEvent>
 #include <QDateTime>
+#include <QFontMetrics>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScopedValueRollback>
-#include <iterator>
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace views {
 
@@ -22,32 +24,6 @@ static const int kLabelHeight = 20;
 // Width of the series-colour strip on a neutral current-value badge; the label
 // starts 5 px in, so the strip stays clear of it.
 static const int kCurrentValueStripWidth = 3;
-
-double EstimateTimeTickStep(double scale, int min) {
-  assert(scale >= 0.0);
-  static const double times[] = {
-      GraphTimeHelper::msec,       GraphTimeHelper::msec * 5,
-      GraphTimeHelper::msec * 10,  GraphTimeHelper::msec * 50,
-      GraphTimeHelper::msec * 100, GraphTimeHelper::msec * 500,
-      GraphTimeHelper::sec,        5 * GraphTimeHelper::sec,
-      5 * GraphTimeHelper::sec,    15 * GraphTimeHelper::sec,
-      30 * GraphTimeHelper::sec,   GraphTimeHelper::min,
-      5 * GraphTimeHelper::min,    15 * GraphTimeHelper::min,
-      30 * GraphTimeHelper::min,   GraphTimeHelper::hour,
-      2 * GraphTimeHelper::hour,   3 * GraphTimeHelper::hour,
-      4 * GraphTimeHelper::hour,   6 * GraphTimeHelper::hour,
-      12 * GraphTimeHelper::hour,  GraphTimeHelper::day};
-  if (scale <= 0) {
-    return times[std::size(times) - 1];
-  }
-  for (int i = 0; i < std::size(times); i++) {
-    int sx = static_cast<int>(times[i] * scale);
-    if (sx >= min) {
-      return times[i];
-    }
-  }
-  return times[std::size(times) - 1];
-}
 
 void Inset(QRect& rect, int left, int top, int right, int bottom) {
   int new_left = rect.left() + left;
@@ -66,31 +42,179 @@ constexpr double kSecondStep = 1.0;
 constexpr double kMinuteStep = 60 * kSecondStep;
 constexpr double kHourStep = 60 * kMinuteStep;
 constexpr double kDayStep = 24 * kHourStep;
+constexpr double kWeekStep = 7 * kDayStep;
+// Months and years differ in length. These stand for them in a tick step; the
+// ticks themselves are on the first day of each.
+constexpr double kMonthStep = 30 * kDayStep;
+constexpr double kYearStep = 365 * kDayStep;
+
+// The fewest pixels between two ticks.
+constexpr int kMinVerticalTickDistance = 30;
+constexpr int kMinHorizontalTickDistance = 50;
+// The space between the labels of two neighbouring time ticks.
+constexpr int kTimeLabelSpacing = 8;
+
+// More ticks than any screen has room for. Stops a loop over ticks whatever
+// the range is.
+constexpr int kMaxTicks = 10000;
+
+// Times further from the epoch have no date, and ticks are not drawn there.
+constexpr double kMaxTime = 1e11;
 
 QDateTime ToLocalDateTime(double val) {
-  return QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(val * 1000));
+  return QDateTime::fromMSecsSinceEpoch(std::llround(val * 1000));
+}
+
+// The start of `date`, or of the next day if the time zone left `date` out, as
+// it may when it moves to the other side of the date line.
+double StartOfDay(const QDate& date) {
+  QDateTime start = date.startOfDay();
+  if (!start.isValid()) {
+    start = date.addDays(1).startOfDay();
+  }
+  return static_cast<double>(start.toMSecsSinceEpoch()) / 1000;
+}
+
+// The distance from the multiple of `step` at or below `value` to `value`.
+double GetRemainder(double value, double step) {
+  const double remainder = std::fmod(value, step);
+  return remainder < 0 ? remainder + step : remainder;
+}
+
+// The smallest of 1, 2 and 5 times a power of ten that is at least `value`.
+double RoundUpStep(double value) {
+  const double power = std::pow(10.0, std::floor(std::log10(value)));
+  // The epsilon absorbs binary rounding, as in 0.05 / 0.01.
+  const double digit = value / power * (1 - 1e-9);
+  return (digit <= 1 ? 1 : digit <= 2 ? 2 : digit <= 5 ? 5 : 10) * power;
+}
+
+// A step that changes a value as large as the bounds of `range`. A smaller one
+// is lost in rounding.
+double MinValueTickStep(const GraphRange& range) {
+  const double value = std::max(std::abs(range.low()), std::abs(range.high()));
+  const double next =
+      std::nextafter(value, std::numeric_limits<double>::infinity());
+  return RoundUpStep(next - value);
+}
+
+int ToMonths(double tick_step) {
+  return static_cast<int>(std::lround(tick_step / kMonthStep));
+}
+
+int ToYears(double tick_step) {
+  return static_cast<int>(std::lround(tick_step / kYearStep));
+}
+
+// The day that starts the period of `tick_step`, a day or longer, with `date`.
+QDate AlignDate(const QDate& date, double tick_step) {
+  if (tick_step >= kYearStep) {
+    const int years = ToYears(tick_step);
+    return {std::max(1, date.year() - date.year() % years), 1, 1};
+  }
+  if (tick_step >= kMonthStep) {
+    return {date.year(),
+            date.month() - (date.month() - 1) % ToMonths(tick_step), 1};
+  }
+  if (tick_step >= kWeekStep) {
+    return date.addDays(1 - date.dayOfWeek());
+  }
+  return date;
+}
+
+// The day that starts the next period. `date` starts one.
+QDate NextDate(const QDate& date, double tick_step) {
+  if (tick_step >= kYearStep) {
+    const int years = ToYears(tick_step);
+    return {date.year() - date.year() % years + years, 1, 1};
+  }
+  if (tick_step >= kMonthStep) {
+    return date.addMonths(ToMonths(tick_step));
+  }
+  return date.addDays(tick_step >= kWeekStep ? 7 : 1);
+}
+
+// The tick after `tick`, or a value that is not greater if there is none.
+double NextTimeTick(double tick, double tick_step) {
+  if (tick_step >= kDayStep) {
+    return StartOfDay(NextDate(ToLocalDateTime(tick).date(), tick_step));
+  }
+  const double next = tick + tick_step;
+  if (tick_step < kMinuteStep || AlignTimeTick(next, tick_step) == next) {
+    return next;
+  }
+  // When the clock is put forward or back, the next round hour is nearer or
+  // further than the step.
+  const double shift = ToLocalDateTime(next).offsetFromUtc() -
+                       ToLocalDateTime(tick).offsetFromUtc();
+  const double moved = next - shift;
+  return moved > tick && AlignTimeTick(moved, tick_step) == moved
+             ? moved
+             : AlignTimeTick(next + tick_step, tick_step);
+}
+
+// A label as wide as those of ticks `tick_step` apart.
+QString GetSampleTimeLabel(double tick_step) {
+  return GetTimeAxisLabel(StartOfDay({2000, 12, 20}) + 10 * kHourStep,
+                          tick_step);
+}
+
+// The time tick step for an axis that has `scale` pixels for a second.
+double EstimateTimeTickStep(double scale, const QFontMetrics& metrics) {
+  static constexpr double kSteps[] = {
+      0.001,
+      0.005,
+      0.01,
+      0.05,
+      0.1,
+      0.5,
+      kSecondStep,
+      5 * kSecondStep,
+      10 * kSecondStep,
+      15 * kSecondStep,
+      30 * kSecondStep,
+      kMinuteStep,
+      5 * kMinuteStep,
+      10 * kMinuteStep,
+      15 * kMinuteStep,
+      30 * kMinuteStep,
+      kHourStep,
+      2 * kHourStep,
+      3 * kHourStep,
+      4 * kHourStep,
+      6 * kHourStep,
+      12 * kHourStep,
+      kDayStep,
+      kWeekStep,
+      kMonthStep,
+      3 * kMonthStep,
+      6 * kMonthStep,
+      kYearStep,
+  };
+  if (!(scale > 0)) {
+    return kDayStep;
+  }
+  for (const double step : kSteps) {
+    const int distance =
+        std::max(kMinHorizontalTickDistance,
+                 metrics.horizontalAdvance(GetSampleTimeLabel(step)) +
+                     kTimeLabelSpacing);
+    if (step * scale >= distance) {
+      return step;
+    }
+  }
+  // Limited to what an int holds.
+  return RoundUpStep(
+             std::min(kMinHorizontalTickDistance / scale / kYearStep, 1e6)) *
+         kYearStep;
 }
 
 }  // namespace
 
 double EstimateValueTickStep(int area_sy, double delta, int min) {
-  if (area_sy <= 0) {
-    return 1.0;
-  }
-  double step = delta / 10.0;
-  // The epsilons absorb binary rounding: a 0.1-wide range gives a step a hair
-  // under 0.01, whose log10 floors to -3, and the grid came out at 0.009 —
-  // ticks at 49.959, 49.968, … that no format could label sensibly.
-  constexpr double kEpsilon = 1e-9;
-  double f = pow(10.0, floor(log10(step) + kEpsilon));
-  step = floor(step / f + kEpsilon) * f;
-  while (step * 2.0 * area_sy / delta < min) {
-    step *= 2.0;
-  }
-  while (step / 2.0 * area_sy / delta > min) {
-    step /= 2.0;
-  }
-  return step;
+  const double step = delta * min / area_sy;
+  return area_sy > 0 && step > 0 && std::isfinite(step) ? RoundUpStep(step)
+                                                        : 1.0;
 }
 
 QString GetTimeAxisLabel(double val, double tick_step) {
@@ -101,7 +225,11 @@ QString GetTimeAxisLabel(double val, double tick_step) {
   // range 15:00-17:00. Fixed day.month order, not QDateTime's C-locale «16
   // Apr».
   const bool starts_day = date_time.time() == QTime{0, 0};
-  if (tick_step >= kDayStep) {
+  if (tick_step >= kYearStep) {
+    return date_time.toString("yyyy");
+  } else if (tick_step >= kMonthStep) {
+    return date_time.toString("MM.yyyy");
+  } else if (tick_step >= kDayStep) {
     return date_time.toString("dd.MM");
   } else if (tick_step >= kMinuteStep) {
     return starts_day ? date_time.toString("dd.MM")
@@ -117,7 +245,9 @@ QString GetTimeAxisLabel(double val, double tick_step) {
 QString GetTimeCursorLabel(double val, double tick_step) {
   // A cursor names one moment, alone on the axis, so it carries the date too.
   const QDateTime date_time = ToLocalDateTime(val);
-  if (tick_step >= kMinuteStep) {
+  if (tick_step >= kMonthStep) {
+    return date_time.toString("dd.MM.yyyy");
+  } else if (tick_step >= kMinuteStep) {
     return date_time.toString("dd.MM hh:mm");
   } else if (tick_step >= kSecondStep) {
     return date_time.toString("dd.MM hh:mm:ss");
@@ -132,10 +262,24 @@ double AlignTimeTick(double val, double tick_step) {
   // label goes. Aligning in UTC put a two-hour grid on odd local hours east of
   // Greenwich, and no tick ever landed on midnight.
   if (tick_step < kMinuteStep) {
-    return val - fmod(val, tick_step);
+    return val - GetRemainder(val, tick_step);
   }
-  const double offset = ToLocalDateTime(val).offsetFromUtc();
-  return val - fmod(val + offset, tick_step);
+  const QDateTime date_time = ToLocalDateTime(val);
+  if (tick_step >= kDayStep) {
+    return StartOfDay(AlignDate(date_time.date(), tick_step));
+  }
+  const double offset = date_time.offsetFromUtc();
+  const double tick = val - GetRemainder(val + offset, tick_step);
+  const double tick_offset = ToLocalDateTime(tick).offsetFromUtc();
+  if (tick_offset == offset) {
+    return tick;
+  }
+  // The clock was changed between the tick and `val`.
+  const double moved_tick = tick + offset - tick_offset;
+  return ToLocalDateTime(moved_tick).offsetFromUtc() == tick_offset
+             ? moved_tick
+             // The change left that time out.
+             : AlignTimeTick(tick, tick_step);
 }
 
 // GraphAxis
@@ -167,9 +311,39 @@ void GraphAxis::GetTickValues(double& first_value, double& last_value) const {
   first_value = ConvertScreenToValue(first_pos);
   first_value = range_.kind() == GraphRange::TIME
                     ? AlignTimeTick(first_value, tick_step_)
-                    : first_value - fmod(first_value, tick_step_);
+                    : first_value - GetRemainder(first_value, tick_step_);
 
   last_value = ConvertScreenToValue(last_pos);
+}
+
+std::vector<double> GraphAxis::GetTicks() const {
+  std::vector<double> ticks;
+  const bool is_time = range_.kind() == GraphRange::TIME;
+  if (range_.empty() || !std::isfinite(range_.delta()) || !(tick_step_ > 0) ||
+      (is_time &&
+       std::max(std::abs(range_.low()), std::abs(range_.high())) > kMaxTime)) {
+    return ticks;
+  }
+
+  double first_value = 0.0;
+  double last_value = 0.0;
+  GetTickValues(first_value, last_value);
+
+  // Counted rather than added up, so that rounding errors do not add up too.
+  const double first_index = std::round(first_value / tick_step_);
+  double tick = first_value;
+  while (tick <= last_value && ticks.size() < kMaxTicks) {
+    ticks.push_back(tick);
+    const double next =
+        is_time
+            ? NextTimeTick(tick, tick_step_)
+            : (first_index + static_cast<double>(ticks.size())) * tick_step_;
+    if (!(next > tick)) {
+      break;
+    }
+    tick = next;
+  }
+  return ticks;
 }
 
 void GraphAxis::paintEvent(QPaintEvent* e) {
@@ -188,12 +362,8 @@ void GraphAxis::paintEvent(QPaintEvent* e) {
   else
     painter.drawLine(0, 0, width(), 0);*/
 
-  double first_value = 0.0;
-  double last_value = 0.0;
-  GetTickValues(first_value, last_value);
-
   // TODO: Draw values inside clip rect only.
-  for (double v = first_value; v <= last_value; v += tick_step_) {
+  for (const double v : GetTicks()) {
     int p = ConvertValueToScreen(v);
 
     PaintTick(painter, p);
@@ -371,16 +541,26 @@ void GraphAxis::CalcDrawRect() {
     if (range_.kind() == GraphRange::LOGICAL) {
       tick_step_ = range;
     } else {
-      tick_step_ = EstimateValueTickStep(draw_rc.height(), range, 30);
+      tick_step_ = EstimateValueTickStep(draw_rc.height(), range,
+                                         kMinVerticalTickDistance);
     }
 
   } else {
     Inset(draw_rc, Graph::kDrawingRectOffsetX + 1, 0,
           Graph::kDrawingRectOffsetX + 1, 0);
 
-    // TODO: Check |range| for zero.
-    double factor = draw_rc.width() / range;
-    tick_step_ = EstimateTimeTickStep(factor, 50);
+    if (range_.kind() == GraphRange::TIME) {
+      const double scale = range > 0 ? draw_rc.width() / range : 0.0;
+      tick_step_ = EstimateTimeTickStep(scale, fontMetrics());
+    } else {
+      tick_step_ = EstimateValueTickStep(draw_rc.width(), range,
+                                         kMinHorizontalTickDistance);
+    }
+  }
+
+  if (range_.kind() == GraphRange::LINEAR && !range_.empty() &&
+      std::isfinite(range)) {
+    tick_step_ = std::max(tick_step_, MinValueTickStep(range_));
   }
 }
 

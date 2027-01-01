@@ -152,13 +152,7 @@ void GraphPlot::PaintHorizontalGrid(QPainter& painter) {
   painter.save();
   painter.setPen(graph_->grid_pen());
 
-  double first_value = 0.0;
-  double last_value = 0.0;
-  vertical_axis_->GetTickValues(first_value, last_value);
-
-  double grid_step = vertical_axis_->tick_step();
-
-  for (double v = first_value; v <= last_value; v += grid_step) {
+  for (const double v : vertical_axis_->GetTicks()) {
     int p = vertical_axis_->ConvertValueToScreen(v);
     painter.drawLine(1, p, width() - 2, p);
   }
@@ -327,16 +321,18 @@ void GraphPlot::PaintVerticalGrid(QPainter& painter) {
   painter.save();
   painter.setPen(graph_->grid_pen());
 
-  double first_value = 0.0;
-  double last_value = 0.0;
-  horizontal_axis().GetTickValues(first_value, last_value);
-
-  double grid_step = horizontal_axis().tick_step() / 2;
-  first_value -= grid_step;
-
-  for (double x = first_value; x <= last_value; x += grid_step) {
-    int p = horizontal_axis().ConvertValueToScreen(x);
+  const auto paint_line = [&](double x) {
+    const int p = horizontal_axis().ConvertValueToScreen(x);
     painter.drawLine(p, 1, p, height() - 2);
+  };
+
+  // A line for each tick, and one in the middle between two.
+  const std::vector<double> ticks = horizontal_axis().GetTicks();
+  for (size_t i = 0; i < ticks.size(); ++i) {
+    paint_line(ticks[i]);
+    paint_line(i + 1 < ticks.size()
+                   ? (ticks[i] + ticks[i + 1]) / 2
+                   : ticks[i] + horizontal_axis().tick_step() / 2);
   }
 
   painter.restore();
