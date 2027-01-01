@@ -33,7 +33,15 @@ void GraphPane::mousePressEvent(QMouseEvent* e) {
 }
 
 void GraphPane::resizeEvent(QResizeEvent* e) {
-  int divider = std::max(0, width() - Graph::kVerticalAxisWidth);
+  LayOut();
+}
+
+void GraphPane::LayOut() {
+  int axis_width = Graph::kVerticalAxisWidth;
+  if (graph_) {
+    axis_width = graph_->vertical_axis_width_;
+  }
+  const int divider = std::max(0, width() - axis_width);
 
   plot_->setGeometry(0, 0, divider, height());
 

@@ -67,6 +67,7 @@ void GraphPlot::AddLine(GraphLine& line) {
   if (line.vertical_range().low() != kGraphUnknownValue) {
     vertical_axis().UpdateRange();
   }
+  graph().UpdateVerticalAxisWidth();
 
   update();
   vertical_axis().update();

@@ -36,6 +36,11 @@ class GraphPane : public QWidget {
   // virtual void RequestFocus() override;
 
  private:
+  friend class Graph;
+
+  // Places the plot and the axis.
+  void LayOut();
+
   Graph* graph_ = nullptr;
 
   std::unique_ptr<GraphAxis> vertical_axis_;

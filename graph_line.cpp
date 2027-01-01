@@ -531,6 +531,7 @@ void GraphLine::SetCurrentValue(double value) {
   current_value_ = value;
 
   if (plot_ && current_value_ != kGraphUnknownValue) {
+    plot_->graph().UpdateVerticalAxisWidth();
     plot_->vertical_axis().InvalidateCurrentValue(current_value_);
   }
 }
@@ -682,6 +683,12 @@ void GraphLine::SetVerticalRangeHelper(const GraphRange& range) {
 void GraphLine::OnDataSourceItemChanged() {
   UpdateHorizontalRange();
   UpdateVerticalRange();
+
+  // The labels may be written in another way now.
+  if (plot_) {
+    plot_->graph().UpdateVerticalAxisWidth();
+    plot_->vertical_axis().update();
+  }
 
   // Values changed, need to invalidate.
   if (plot_) {

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -1198,6 +1199,78 @@ TEST_F(GraphMouseTest, TheScrollBarMovesTheRange) {
   EXPECT_NEAR(axis_.range().high(), 1000, 1e-9);
   EXPECT_EQ(scroll_bar->value(), scroll_bar->maximum());
   pane_->plot().DeleteAllLines();
+}
+
+constexpr int kAxisWidth = Graph::kVerticalAxisWidth;
+
+// The widest label of `data_source` among `values`, in pixels.
+int GetWidestLabel(const GraphAxis& axis,
+                   const GraphDataSource& data_source,
+                   std::initializer_list<double> values) {
+  int width = 0;
+  for (const double value : values) {
+    width = std::max(width, axis.fontMetrics().horizontalAdvance(
+                                data_source.GetYAxisLabel(value)));
+  }
+  return width;
+}
+
+TEST_F(GraphMouseTest, TheVerticalAxesAreWideEnoughForLongLabels) {
+  GraphPane* other_pane = graph_.AddPane();
+  const GraphAxis& axis = pane_->vertical_axis();
+  ASSERT_EQ(axis.width(), kAxisWidth);
+
+  // The default label has six digits at most, and an exponent.
+  SeriesDataSource data_source{{-1.23456e-10, -1.23457e-10}};
+  pane_->plot().AddLine(data_source);
+  const int label_width =
+      GetWidestLabel(axis, data_source, {-1.23456e-10, -1.23457e-10});
+  ASSERT_GT(label_width, kAxisWidth);
+  EXPECT_GT(axis.width(), label_width);
+
+  // The plots stay one under the other, with the time axis below them.
+  EXPECT_EQ(other_pane->vertical_axis().width(), axis.width());
+  EXPECT_EQ(pane_->plot().width(), axis_.width());
+  EXPECT_EQ(other_pane->plot().width(), axis_.width());
+
+  graph_.DeletePane(*pane_);
+  EXPECT_EQ(other_pane->vertical_axis().width(), kAxisWidth);
+  EXPECT_EQ(other_pane->plot().width(), axis_.width());
+}
+
+TEST_F(GraphMouseTest, TheVerticalAxisIsWideEnoughForACursor) {
+  SeriesDataSource data_source{{0, 1}};
+  pane_->plot().AddLine(data_source);
+  GraphAxis& axis = pane_->vertical_axis();
+  const GraphCursor& cursor = axis.AddCursor(0.5);
+  ASSERT_EQ(axis.width(), kAxisWidth);
+  graph_.MoveCursor(cursor, 1.23456e-10);
+  EXPECT_GT(axis.width(), GetWidestLabel(axis, data_source, {1.23456e-10}));
+  pane_->plot().DeleteAllLines();
+}
+
+// The background of a cursor's label ends where the text does, or later.
+TEST_F(GraphMouseTest, ATimeCursorLabelIsNotCutOff) {
+  // Whatever the font is, the text is wider.
+  graph_.vertical_cursor_label_width_ = 10;
+  const double time = LocalSeconds(2026, 12, 20, 20, 48);
+  axis_.SetRange({time, time + 300, GraphRange::TIME});
+  const int text_width = axis_.fontMetrics().horizontalAdvance(
+      GetTimeCursorLabel(time, axis_.tick_step()));
+  ASSERT_GT(text_width, graph_.vertical_cursor_label_width_);
+
+  // In the middle, and at the edge, where the label moves into sight.
+  for (const double position : {time + 150, time}) {
+    const GraphCursor& cursor = axis_.AddCursor(position);
+    const QImage image = axis_.grab().toImage();
+    int colored = 0;
+    for (int x = 0; x < image.width(); ++x) {
+      colored +=
+          image.pixelColor(x, image.height() - 1) == graph_.cursor_color();
+    }
+    EXPECT_GE(colored, text_width * image.devicePixelRatio());
+    graph_.DeleteCursor(cursor);
+  }
 }
 
 TEST_F(GraphMouseTest, AConstantValueIsInTheMiddleOfAScale) {

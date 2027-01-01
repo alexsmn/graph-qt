@@ -12,6 +12,7 @@
 
 class QScrollBar;
 class QSplitter;
+class QVBoxLayout;
 
 namespace views {
 
@@ -97,8 +98,11 @@ class Graph : public QFrame {
   /*virtual bool IsFocusable() const { return true; }
   virtual void RequestFocus();*/
 
+  // The least width of a cursor's label on the horizontal axis. A longer label
+  // is as wide as its text.
   int vertical_cursor_label_width_ = 70;
 
+  // The least width of the vertical axes. All are wider when a label needs it.
   static const int kVerticalAxisWidth = 50;
   static const int kHorizontalAxisHeight = 22;
   static const int kHorizontalScrollBarHeight = 20;
@@ -136,10 +140,18 @@ class Graph : public QFrame {
 
   void UpdateVerticalAutoRanges();
 
+  // Makes the vertical axes, which have one width, wide enough for their
+  // labels.
+  void UpdateVerticalAxisWidth();
+
   // FocusChangeListener
   // virtual void OnFocusChanged(View* focused_before, View* focused_now);
 
   QSplitter* splitter_ = nullptr;
+  // Holds the horizontal axis and the scroll bar.
+  QVBoxLayout* bottom_layout_ = nullptr;
+
+  int vertical_axis_width_ = kVerticalAxisWidth;
 
   Panes panes_;
 

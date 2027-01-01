@@ -21,6 +21,10 @@ namespace views {
 namespace {
 
 static const int kLabelHeight = 20;
+// Where the label of a value starts on the vertical axis.
+static const int kValueLabelIndent = 5;
+// The space on both sides of a cursor's label, together.
+static const int kCursorLabelMargin = 8;
 // Width of the series-colour strip on a neutral current-value badge; the label
 // starts 5 px in, so the strip stays clear of it.
 static const int kCurrentValueStripWidth = 3;
@@ -425,7 +429,7 @@ void GraphAxis::PaintLabel(QPainter& painter,
                            int pos,
                            const QString& label) const {
   if (is_vertical_) {
-    QRect bounds(5, pos, 0, 0);
+    QRect bounds(kValueLabelIndent, pos, 0, 0);
     painter.drawText(
         bounds, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextDontClip, label);
 
@@ -457,7 +461,7 @@ void GraphAxis::PaintCurrentValue(QPainter& painter, const GraphLine& line) {
         line.color());
   }
 
-  rect.adjust(5, 0, 0, 0);
+  rect.adjust(kValueLabelIndent, 0, 0, 0);
 
   auto label = line.data_source()->GetYAxisLabel(value);
   painter.setPen(Graph::ContrastTextColor(fill));
@@ -468,6 +472,9 @@ const GraphCursor& GraphAxis::AddCursor(double position) {
   cursors_.push_back(GraphCursor(position, this));
   GraphCursor& cursor = cursors_.back();
   graph_->InvalidateCursor(cursor);
+  if (is_vertical_) {
+    graph_->UpdateVerticalAxisWidth();
+  }
   return cursor;
 }
 
@@ -478,6 +485,9 @@ void GraphAxis::DeleteCursor(const GraphCursor& cursor) {
         graph_->SelectCursor(nullptr);
       }
       cursors_.erase(i);
+      if (is_vertical_) {
+        graph_->UpdateVerticalAxisWidth();
+      }
       return;
     }
   }
@@ -493,10 +503,43 @@ QRect GraphAxis::GetCursorLabelRect(const GraphCursor& cursor) const {
     return QRect(0, y - kLabelHeight / 2, width(), kLabelHeight);
 
   } else {
-    int x = ConvertValueToScreen(cursor.position_);
-    return QRect(x - graph_->vertical_cursor_label_width_ / 2 - 1, 0,
-                 graph_->vertical_cursor_label_width_, height());
+    const int x = ConvertValueToScreen(cursor.position_);
+    const int label_width = std::max(
+        graph_->vertical_cursor_label_width_,
+        fontMetrics().horizontalAdvance(graph_->GetCursorLabel(cursor)) +
+            kCursorLabelMargin);
+    int left = x - label_width / 2 - 1;
+    // The whole label of a cursor that is in sight is in sight too.
+    if (x >= 0 && x < width() && label_width <= width()) {
+      left = std::clamp(left, 0, width() - label_width);
+    }
+    return QRect(left, 0, label_width, height());
   }
+}
+
+int GraphAxis::GetLabelWidth() const {
+  assert(is_vertical_);
+
+  const QFontMetrics metrics = fontMetrics();
+  int text_width = 0;
+  const auto add_label = [&](const QString& label) {
+    text_width = std::max(text_width, metrics.horizontalAdvance(label));
+  };
+
+  for (const double tick : GetTicks()) {
+    add_label(GetLabelForValue(tick));
+  }
+  for (const GraphLine* line : plot_->lines()) {
+    if (line->data_source() && line->current_value() != kGraphUnknownValue) {
+      add_label(line->data_source()->GetYAxisLabel(line->current_value()));
+    }
+  }
+  for (const GraphCursor& cursor : cursors_) {
+    add_label(graph_->GetCursorLabel(cursor));
+  }
+
+  // A pixel stays free on the right.
+  return kValueLabelIndent + text_width + 1;
 }
 
 double GraphAxis::ConvertScreenToValue(int pos) const {
@@ -596,7 +639,21 @@ void GraphAxis::resizeEvent(QResizeEvent* e) {
   assert(graph_);
 
   CalcDrawRect();
+  if (is_vertical_) {
+    graph_->UpdateVerticalAxisWidth();
+  }
   update();
+}
+
+void GraphAxis::changeEvent(QEvent* event) {
+  QWidget::changeEvent(event);
+
+  if (event->type() == QEvent::FontChange && graph_) {
+    CalcDrawRect();
+    if (is_vertical_) {
+      graph_->UpdateVerticalAxisWidth();
+    }
+  }
 }
 
 void GraphAxis::mousePressEvent(QMouseEvent* event) {
@@ -802,6 +859,8 @@ void GraphAxis::SetRange(const GraphRange& range) {
   if (is_vertical_) {
     // TODO: Don't use pane.
     plot_->update();
+    update();
+    graph_->UpdateVerticalAxisWidth();
   }
 
   if (!time_fit_updating_) {

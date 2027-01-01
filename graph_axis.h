@@ -71,11 +71,16 @@ class GraphAxis : public QWidget {
   void resizeEvent(QResizeEvent* e) override;
   void contextMenuEvent(QContextMenuEvent* event) override;
 
+ protected:
+  // QWidget
+  void changeEvent(QEvent* event) override;
+
  signals:
   void rangeChanged(const GraphRange& range);
   void scrollRangeChanged(const GraphRange& range);
 
  private:
+  friend class Graph;
   friend class GraphLine;
   friend class GraphPlot;
 
@@ -89,6 +94,9 @@ class GraphAxis : public QWidget {
 
   // The range UpdateRange() sets. The present one if there are no lines.
   GraphRange GetRangeOfLines() const;
+
+  // The width that the labels of a vertical axis need.
+  int GetLabelWidth() const;
 
   void PaintTick(QPainter& painter, int pos) const;
   void PaintLabel(QPainter& painter, int pos, const QString& label) const;

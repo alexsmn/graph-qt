@@ -61,16 +61,16 @@ Graph::Graph(QWidget* parent) : QFrame{parent} {
   // The bottom layout row under the panes. It contains both the horizontal axis
   // and the scroll bar, as they are both indented from the right by the width
   // of the vertical axis.
-  auto* bottom_layout = new QVBoxLayout;
-  bottom_layout->setContentsMargins(0, 0, kVerticalAxisWidth, 0);
-  bottom_layout->setSpacing(0);
-  layout()->addItem(bottom_layout);
+  bottom_layout_ = new QVBoxLayout;
+  bottom_layout_->setContentsMargins(0, 0, kVerticalAxisWidth, 0);
+  bottom_layout_->setSpacing(0);
+  layout()->addItem(bottom_layout_);
 
   horizontal_axis_ = new GraphAxis{this};
   horizontal_axis_->Init(this, nullptr, false);
   horizontal_axis_->setMinimumHeight(kHorizontalAxisHeight);
   InstallActivationFilter(*horizontal_axis_);
-  bottom_layout->addWidget(horizontal_axis_);
+  bottom_layout_->addWidget(horizontal_axis_);
 
   QObject::connect(horizontal_axis_, &GraphAxis::rangeChanged, this,
                    [this] { OnHorizontalAxisRangeChanged(); });
@@ -85,7 +85,7 @@ Graph::Graph(QWidget* parent) : QFrame{parent} {
   horizontal_scroll_bar->setRange(0, 0);
   horizontal_scroll_bar->setStyleSheet("background-color: none;");
   InstallActivationFilter(*horizontal_scroll_bar);
-  bottom_layout->addWidget(horizontal_scroll_bar);
+  bottom_layout_->addWidget(horizontal_scroll_bar);
 
   horizontal_scroll_bar_controller_ =
       std::make_unique<HorizontalScrollBarController>(*horizontal_scroll_bar,
@@ -180,6 +180,8 @@ void Graph::DeletePane(GraphPane& pane) {
 
   // delete itself
   delete &pane;
+
+  UpdateVerticalAxisWidth();
 }
 
 void Graph::SelectPane(GraphPane* pane) {
@@ -217,6 +219,9 @@ void Graph::MoveCursor(const GraphCursor& cursor, double position) {
   InvalidateCursor(cursor);
   const_cast<GraphCursor&>(cursor).position_ = position;
   InvalidateCursor(cursor);
+  if (cursor.axis_->is_vertical()) {
+    UpdateVerticalAxisWidth();
+  }
 
   if (controller_ && selected_cursor_ == &cursor) {
     controller_->OnSelectedCursorChanged();
@@ -297,6 +302,33 @@ void Graph::UpdateVerticalAutoRanges() {
       }
     }
   }
+}
+
+void Graph::UpdateVerticalAxisWidth() {
+  // Grows in steps, and shrinks only by more than one, so that the plot does
+  // not change its size with every digit of a live value.
+  constexpr int kStep = 10;
+  constexpr int kMaxWidth = 150;
+
+  int label_width = 0;
+  for (const GraphPane* pane : panes_) {
+    label_width = std::max(label_width, pane->vertical_axis().GetLabelWidth());
+  }
+  const int width = std::clamp((label_width + kStep - 1) / kStep * kStep,
+                               int{kVerticalAxisWidth}, kMaxWidth);
+  if (width <= vertical_axis_width_ && width >= vertical_axis_width_ - kStep) {
+    return;
+  }
+
+  vertical_axis_width_ = width;
+  for (GraphPane* pane : panes_) {
+    pane->LayOut();
+  }
+  bottom_layout_->setContentsMargins(0, 0, width, 0);
+  // Now rather than in the event loop, so that the axis and the plots never
+  // disagree.
+  layout()->invalidate();
+  layout()->activate();
 }
 
 QString Graph::GetCursorLabel(const GraphCursor& cursor) const {
