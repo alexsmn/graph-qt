@@ -154,6 +154,10 @@ artifact of
 [graph-qt run 52447196844](https://github.com/alexsmn/graph-qt/actions/runs/52447196844).
 In both, only the date label row differed.
 
+**All three sets are out of date since 2026-12-31**, when the grid got steps of
+1, 2 and 5: the grid and its labels differ, the lines do not. Take the new images
+from the `goldens-<os>` artifacts of the first CI run with that change.
+
 **The test regenerates a golden only when it is missing.** A golden that
 is present but does not decode — truncated, corrupt, or a build without the PNG
 codec — fails the test and tells you to restore it from git; it is never treated

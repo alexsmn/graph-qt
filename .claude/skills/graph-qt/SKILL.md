@@ -64,7 +64,7 @@ a data source, one line, and a window that follows live data. Set-up order
 matters:
 
 1. `horizontal_axis().SetRange(...)`: the initial window. Without it nothing is
-   drawn. Set before the lines, it also lets the scroll bar size itself.
+   drawn.
 2. `AddPane()`, then `pane->plot().AddLine(source)`.
 3. `horizontal_axis().SetTimeFit(true)` to follow new data. Do it last, because
    `SetRange()` turns following off.
@@ -80,7 +80,8 @@ matters:
 - `GraphPoint::good` defaults to `false`, drawn thin and dotted. Set it to `true`
   for normal data; a bad point is still joined to its neighbours. To break the
   line, set `GraphPoint::gap` on the last known point: nothing is drawn from it
-  to the next one. Filter out NaN.
+  to the next one. A point whose value is NaN or infinite breaks the line too,
+  and does not count for the scale.
 - Time is Unix seconds as `double`: `ValueFromTime(QDateTime)`. Return a
   `GraphRange` of kind `GraphRange::TIME` from `GetHorizontalRange()`, and use the
   same kind for every source in a graph, or a debug assertion fails.
@@ -134,7 +135,8 @@ Built-in mouse actions: drag the plot to pan, drag the time axis to stretch it,
 click an axis to add a cursor, right-click to delete the selected one.
 
 **Fixed vertical scale.** Lines scale to the visible data by default, and a
-constant signal then has an empty range and sits on the bottom edge. Call
+constant signal is drawn in the middle of a range a tenth of its value wider on
+each side. To keep one scale, call
 `line->SetVerticalRange({0, 100})`; it holds until `set_auto_range(true)`. If the
 scale belongs to the data, override `GetVerticalRange()` in the source and call
 `line->set_auto_range(false)` before attaching it.
@@ -146,10 +148,9 @@ scale belongs to the data, override `GetVerticalRange()` in the source and call
 - `Graph::Zoom()` with auto-ranged lines: the vertical part is recalculated at
   once. Use `SetVerticalRange()` on the lines and `SetRange()` on the time axis.
 - `set_smooth(true)`: stored, never drawn.
-- `set_*` flags repainting by themselves: call `pane->plot().update()`.
+- A change of `limit_hi_` and the other limits repainting by itself: call
+  `observer_->OnDataSourceItemChanged()`.
 - The scroll range shrinking when you drop old points: call
   `horizontal_axis().SetScrollRange(...)` yourself.
-- A `LINEAR` x axis with very large numbers: ticks come from a time table and are
-  never more than 86,400 apart. Rescale x instead.
 - Anything in `graph_qt/test/`: those sources ignore the requested range or leave
   `good` unset.
