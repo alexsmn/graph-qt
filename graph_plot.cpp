@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QToolTip>
 #include <algorithm>
+#include <cmath>
 
 QRect MakeRectFromPoints(const QPoint& a, const QPoint& b) {
   return QRect(std::min(a.x(), b.x()), std::min(a.y(), b.y()),
@@ -74,6 +75,23 @@ void GraphPlot::AddLine(GraphLine& line) {
 }
 
 void GraphPlot::DeleteLine(GraphLine& line) {
+  // A range that the host gave the axis itself stays.
+  GraphAxis& axis = vertical_axis();
+  const bool fits_lines = axis.range() == axis.GetRangeOfLines() ||
+                          !std::isfinite(axis.range().delta());
+
+  RemoveLine(line);
+
+  if (fits_lines) {
+    axis.UpdateRange();
+  }
+  graph().UpdateVerticalAxisWidth();
+
+  update();
+  vertical_axis().update();
+}
+
+void GraphPlot::RemoveLine(GraphLine& line) {
   if (&line == focus_line_) {
     SetFocusPoint(GraphPoint(), nullptr);
   }
@@ -85,14 +103,11 @@ void GraphPlot::DeleteLine(GraphLine& line) {
 
   // Delete instance.
   delete &line;
-
-  update();
-  vertical_axis().update();
 }
 
 void GraphPlot::DeleteAllLines() {
   while (!lines_.empty()) {
-    DeleteLine(*lines_.back());
+    RemoveLine(*lines_.back());
   }
 
   update();

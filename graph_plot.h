@@ -56,6 +56,8 @@ class GraphPlot : public QWidget {
   GraphLine* AddLine();
   GraphLine* AddLine(GraphDataSource& data_source);
   void AddLine(GraphLine& line);
+  // Fits the scale to the lines that are left, if it was fitted to the lines
+  // before.
   void DeleteLine(GraphLine& line);
   void DeleteAllLines();
 
@@ -93,6 +95,9 @@ class GraphPlot : public QWidget {
 
  private:
   enum State { STATE_MOUSE_DOWN, STATE_IDLE, STATE_PANNING, STATE_ZOOMING };
+
+  // Deletes `line` and leaves the scale as it is.
+  void RemoveLine(GraphLine& line);
 
   void PaintHorizontalGrid(QPainter& painter);
   void PaintVerticalGrid(QPainter& painter);

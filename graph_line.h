@@ -48,13 +48,9 @@ class GraphLine : protected GraphDataSource::Observer {
 
   // Whether the vertical range follows the visible points rather than the data
   // source's GetVerticalRange(). Turning it on drops a range set with
-  // SetVerticalRange().
-  void set_auto_range(bool auto_range) {
-    set_flag(AUTO_RANGE, auto_range);
-    if (auto_range) {
-      explicit_vertical_range_ = false;
-    }
-  }
+  // SetVerticalRange(), at once. Turning it off keeps the present range until
+  // the data changes.
+  void set_auto_range(bool auto_range);
   void set_dots_shown(bool shown) { set_flag(SHOW_DOTS, shown); }
   void set_stepped(bool stepped) { set_flag(STEPPED, stepped); }
   void set_smooth(bool smooth) { set_flag(SMOOTH, smooth); }
@@ -133,13 +129,8 @@ class GraphLine : protected GraphDataSource::Observer {
   GraphRange CalculateVerticalAutoRange();
   void SetVerticalRangeHelper(const GraphRange& range);
 
-  void set_flag(int flag, bool set) {
-    if (set) {
-      flags_ |= flag;
-    } else {
-      flags_ &= ~flag;
-    }
-  }
+  // Changes `flag` and repaints the plot.
+  void set_flag(unsigned flag, bool set);
 
   void SetCurrentValue(double value);
 

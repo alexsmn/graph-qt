@@ -352,6 +352,26 @@ void GraphLine::SetDataSource(GraphDataSource* data_source) {
   }
 }
 
+void GraphLine::set_auto_range(bool auto_range) {
+  set_flag(AUTO_RANGE, auto_range);
+  if (auto_range) {
+    explicit_vertical_range_ = false;
+    UpdateVerticalRange();
+  }
+}
+
+void GraphLine::set_flag(unsigned flag, bool set) {
+  const unsigned flags = set ? flags_ | flag : flags_ & ~flag;
+  if (flags_ == flags) {
+    return;
+  }
+
+  flags_ = flags;
+  if (plot_) {
+    plot_->update();
+  }
+}
+
 void GraphLine::SetLineWeight(int line_weight) {
   line_weight = std::clamp(line_weight, 1, 10);
   if (line_weight_ == line_weight) {
@@ -739,6 +759,8 @@ void GraphLine::SetColor(const QColor& color) {
 
   if (plot_) {
     plot_->update();
+    // The badge of the current value has the colour too.
+    plot_->vertical_axis().update();
   }
 }
 

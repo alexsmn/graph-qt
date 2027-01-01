@@ -803,31 +803,22 @@ GraphRange GraphAxis::GetRangeOfLines() const {
 
   double low = kGraphUnknownValue;
   double high = kGraphUnknownValue;
-  bool logical = false;
+  // Whether all the lines that have a range are logical.
+  bool logical = true;
 
-  auto i = lines.begin();
-  const GraphLine& line = **i;
-  low = line.vertical_range().low();
-  high = line.vertical_range().high();
-  logical = line.vertical_range().kind() == GraphRange::LOGICAL;
+  for (const GraphLine* line : lines) {
+    const GraphRange& line_range = line->vertical_range();
+    const bool has_low = line_range.low() != kGraphUnknownValue;
+    const bool has_high = line_range.high() != kGraphUnknownValue;
 
-  ++i;
-  for (; i != lines.end(); ++i) {
-    const GraphLine& line = **i;
-    const GraphRange& line_range = line.vertical_range();
-
-    logical &= line_range.kind() == GraphRange::LOGICAL;
-
-    if (line_range.low() != kGraphUnknownValue) {
-      if (low == kGraphUnknownValue || line_range.low() < low) {
-        low = line_range.low();
-      }
+    if (has_low && (low == kGraphUnknownValue || line_range.low() < low)) {
+      low = line_range.low();
     }
-
-    if (line_range.high() != kGraphUnknownValue) {
-      if (high == kGraphUnknownValue || line_range.high() > high) {
-        high = line_range.high();
-      }
+    if (has_high && (high == kGraphUnknownValue || line_range.high() > high)) {
+      high = line_range.high();
+    }
+    if (has_low || has_high) {
+      logical &= line_range.kind() == GraphRange::LOGICAL;
     }
   }
 

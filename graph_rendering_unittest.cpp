@@ -641,6 +641,42 @@ TEST_F(GraphRenderingTest, PaletteChangeRepaintsChildren) {
       << "the palette change did not repaint the plot";
 }
 
+// No setter needs the host to ask for a repaint.
+TEST_F(GraphRenderingTest, AChangeOfALineRepaints) {
+  Graph graph;
+  GraphPane* pane = graph.AddPane();
+  GraphLine* line = pane->plot().AddLine(data_source_);
+  RenderWidget(graph);
+  PaintCounter plot;
+  PaintCounter axis;
+  pane->plot().installEventFilter(&plot);
+  pane->vertical_axis().installEventFilter(&axis);
+
+  const auto expect_repaint = [](PaintCounter& counter, const char* change) {
+    EXPECT_TRUE(DrainUntil([&] { return counter.count > 0; })) << change;
+  };
+  // Paints that are due before the change do not count.
+  const auto reset = [&] {
+    QCoreApplication::processEvents();
+    plot.count = axis.count = 0;
+  };
+
+  reset();
+  line->set_stepped(!line->stepped());
+  expect_repaint(plot, "set_stepped");
+  reset();
+  line->set_dots_shown(!line->dots_shown());
+  expect_repaint(plot, "set_dots_shown");
+  reset();
+  line->set_dashed(!line->dashed());
+  expect_repaint(plot, "set_dashed");
+  reset();
+  line->SetColor(QColor{1, 2, 3});
+  expect_repaint(plot, "SetColor");
+  expect_repaint(axis, "SetColor, the badge");
+  graph.DeleteAllPanes();
+}
+
 TEST_F(GraphRenderingTest, MultipleLines) {
   // Use different slopes to make lines visually distinct.
   TestDataSource data_source2(0.5, 20.0);  // slope=0.5, y_offset=20

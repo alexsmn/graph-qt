@@ -12,10 +12,12 @@
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QFontMetrics>
+#include <QHelpEvent>
 #include <QImage>
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QSplitter>
+#include <QToolTip>
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -1271,6 +1273,71 @@ TEST_F(GraphMouseTest, ATimeCursorLabelIsNotCutOff) {
     EXPECT_GE(colored, text_width * image.devicePixelRatio());
     graph_.DeleteCursor(cursor);
   }
+}
+
+TEST_F(GraphMouseTest, TheScaleFitsTheLinesThatAreLeft) {
+  SeriesDataSource low{{0, 1, 2}};
+  SeriesDataSource high{{1000, 1001, 1002}};
+  pane_->plot().AddLine(low);
+  GraphLine* line = pane_->plot().AddLine(high);
+  const GraphAxis& axis = pane_->vertical_axis();
+  ASSERT_EQ(axis.range(), GraphRange(0, 1002));
+  pane_->plot().DeleteLine(*line);
+  EXPECT_EQ(axis.range(), GraphRange(0, 2));
+  pane_->plot().DeleteAllLines();
+}
+
+TEST_F(GraphMouseTest, ARangeOfTheHostOutlivesALine) {
+  SeriesDataSource data_source{{0, 1, 2}};
+  SeriesDataSource other{{5, 6, 7}};
+  pane_->plot().AddLine(data_source);
+  GraphLine* line = pane_->plot().AddLine(other);
+  pane_->vertical_axis().SetRange({-50, 50});
+  pane_->plot().DeleteLine(*line);
+  EXPECT_EQ(pane_->vertical_axis().range(), GraphRange(-50, 50));
+  pane_->plot().DeleteAllLines();
+}
+
+TEST_F(GraphMouseTest, ALineWithoutDataDoesNotHoldALogicalScale) {
+  SeriesDataSource data_source{{0, 1, 1}};
+  SeriesDataSource no_data{{}};
+  GraphLine* line = pane_->plot().AddLine(data_source);
+  line->SetVerticalRange(GraphRange::Logical());
+  ASSERT_EQ(pane_->vertical_axis().range().kind(), GraphRange::LOGICAL);
+  pane_->plot().AddLine(no_data);
+  EXPECT_EQ(pane_->vertical_axis().range().kind(), GraphRange::LOGICAL);
+  pane_->plot().DeleteLine(*line);
+  EXPECT_NE(pane_->vertical_axis().range().kind(), GraphRange::LOGICAL);
+  pane_->plot().DeleteAllLines();
+}
+
+TEST_F(GraphMouseTest, AutoRangeTakesEffectAtOnce) {
+  SeriesDataSource data_source{{0, 1, 2}};
+  GraphLine* line = pane_->plot().AddLine(data_source);
+  line->SetVerticalRange({0, 100});
+  ASSERT_EQ(pane_->vertical_axis().range(), GraphRange(0, 100));
+  line->set_auto_range(true);
+  EXPECT_EQ(pane_->vertical_axis().range(), GraphRange(0, 2));
+  pane_->plot().DeleteAllLines();
+}
+
+TEST_F(GraphMouseTest, ThePointUnderTheMouseIsDescribed) {
+  SeriesDataSource data_source{{10, 20, 30, 40, 50}};
+  GraphPlot& plot = pane_->plot();
+  plot.AddLine(data_source);
+  axis_.SetRange({0, 4});
+
+  const auto get_tooltip = [&](const QPoint& point) {
+    SendMouse(plot, QEvent::MouseMove, point, Qt::NoButton, Qt::NoButton);
+    QHelpEvent event{QEvent::ToolTip, point, plot.mapToGlobal(point)};
+    QCoreApplication::sendEvent(&plot, &event);
+    return QToolTip::isVisible() ? QToolTip::text() : QString{};
+  };
+  const QPoint point{axis_.ConvertValueToScreen(2),
+                     pane_->vertical_axis().ConvertValueToScreen(30)};
+  EXPECT_THAT(get_tooltip(point).toStdString(), HasSubstr("30"));
+  QToolTip::hideText();
+  plot.DeleteAllLines();
 }
 
 TEST_F(GraphMouseTest, AConstantValueIsInTheMiddleOfAScale) {
