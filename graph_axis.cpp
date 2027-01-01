@@ -116,6 +116,18 @@ double LimitLowBound(const GraphRange& range, double low) {
   return std::min(low, range.high() - std::min(range.delta(), min_delta));
 }
 
+// `range`, or if it holds a single value, a range with the value in the middle:
+// an empty one has no scale.
+GraphRange WidenRange(const GraphRange& range) {
+  if (!range.empty() || range.low() == kGraphUnknownValue) {
+    return range;
+  }
+  // GraphRange takes a range narrower than about 1e-16 for an empty one.
+  const double tenth = std::abs(range.low()) / 10;
+  const double margin = tenth > 1e-12 ? tenth : 1.0;
+  return {range.low() - margin, range.high() + margin, range.kind()};
+}
+
 int ToMonths(double tick_step) {
   return static_cast<int>(std::lround(tick_step / kMonthStep));
 }
@@ -720,9 +732,13 @@ void GraphAxis::InvalidateCurrentValue(double value) {
 }
 
 void GraphAxis::UpdateRange() {
+  SetRange(GetRangeOfLines());
+}
+
+GraphRange GraphAxis::GetRangeOfLines() const {
   const GraphPlot::Lines& lines = plot_->lines();
   if (lines.empty()) {
-    return;
+    return range_;
   }
 
   double low = kGraphUnknownValue;
@@ -755,7 +771,10 @@ void GraphAxis::UpdateRange() {
     }
   }
 
-  SetRange(logical ? GraphRange::Logical() : GraphRange(low, high));
+  // No line has a range yet.
+  logical &= low != kGraphUnknownValue || high != kGraphUnknownValue;
+
+  return logical ? GraphRange::Logical() : WidenRange(GraphRange(low, high));
 }
 
 void GraphAxis::SetRange(const GraphRange& range) {

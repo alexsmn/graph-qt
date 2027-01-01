@@ -1097,6 +1097,18 @@ TEST_F(GraphMouseTest, PointsWithoutAValueDoNotAffectTheScale) {
   pane_->plot().DeleteAllLines();
 }
 
+TEST_F(GraphMouseTest, AConstantValueIsInTheMiddleOfAScale) {
+  for (const double value : {50.0, -3.0, 0.0, 1e-20}) {
+    SeriesDataSource data_source{{value, value, value}};
+    pane_->plot().AddLine(data_source);
+    const GraphAxis& axis = pane_->vertical_axis();
+    EXPECT_FALSE(axis.range().empty()) << value;
+    EXPECT_NEAR(axis.ConvertValueToScreen(value), axis.height() / 2, 2)
+        << value;
+    pane_->plot().DeleteAllLines();
+  }
+}
+
 TEST_F(GraphMouseTest, AHistoryWithoutValuesHasNoScale) {
   SeriesDataSource data_source{{kNan, kNan}};
   pane_->plot().AddLine(data_source);

@@ -32,6 +32,8 @@ class GraphAxis : public QWidget {
   // Ranges.
   const GraphRange& range() const { return range_; }
   void SetRange(const GraphRange& range);
+  // Takes the range of the lines. Around a single value it is a tenth of the
+  // value wider on each side.
   void UpdateRange();
 
   // Time fit.
@@ -84,6 +86,9 @@ class GraphAxis : public QWidget {
   std::vector<double> GetTicks() const;
 
   QString GetLabelForValue(double value) const;
+
+  // The range UpdateRange() sets. The present one if there are no lines.
+  GraphRange GetRangeOfLines() const;
 
   void PaintTick(QPainter& painter, int pos) const;
   void PaintLabel(QPainter& painter, int pos, const QString& label) const;

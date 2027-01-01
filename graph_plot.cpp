@@ -64,7 +64,7 @@ void GraphPlot::AddLine(GraphLine& line) {
   lines_.push_back(&line);
 
   // The line may bring a range set before it had an axis to pass it to.
-  if (!line.vertical_range().empty()) {
+  if (line.vertical_range().low() != kGraphUnknownValue) {
     vertical_axis().UpdateRange();
   }
 
