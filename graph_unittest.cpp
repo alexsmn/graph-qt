@@ -14,6 +14,7 @@
 #include <QFontMetrics>
 #include <QImage>
 #include <QMouseEvent>
+#include <QScrollBar>
 #include <QSplitter>
 #include <algorithm>
 #include <cmath>
@@ -1156,6 +1157,47 @@ TEST_F(GraphMouseTest, APressIsReportedToTheControllerOnce) {
   EXPECT_EQ(controller.activation_count, 3);
   EXPECT_EQ(controller.selection_count, 1);
   graph_.set_controller(nullptr);
+}
+
+// The scroll bar has ten steps for the visible range.
+TEST_F(GraphMouseTest, TheScrollBarFollowsTheVisibleRange) {
+  graph_.SetHorizontalScrollBarVisible(true);
+  const auto* scroll_bar = graph_.findChild<QScrollBar*>();
+  ASSERT_THAT(scroll_bar, NotNull());
+  SeriesDataSource data_source{std::vector<double>(1001)};
+  pane_->plot().AddLine(data_source);
+
+  // Set after the data, which once left nothing to scroll.
+  axis_.SetRange({900, 1000});
+  EXPECT_EQ(scroll_bar->maximum(), 90);
+  EXPECT_EQ(scroll_bar->value(), 90);
+
+  axis_.SetRange({0, 10});
+  EXPECT_EQ(scroll_bar->maximum(), 990);
+  EXPECT_EQ(scroll_bar->value(), 0);
+
+  axis_.SetRange({0, 1000});
+  EXPECT_EQ(scroll_bar->maximum(), 0);
+
+  axis_.SetRange({0, 1e-9});
+  EXPECT_GT(scroll_bar->maximum(), 1000000);
+  pane_->plot().DeleteAllLines();
+}
+
+TEST_F(GraphMouseTest, TheScrollBarMovesTheRange) {
+  auto* scroll_bar = graph_.findChild<QScrollBar*>();
+  SeriesDataSource data_source{std::vector<double>(1001)};
+  pane_->plot().AddLine(data_source);
+  axis_.SetRange({0, 100});
+
+  scroll_bar->setValue(45);
+  EXPECT_NEAR(axis_.range().low(), 450, 1e-9);
+  EXPECT_NEAR(axis_.range().delta(), 100, 1e-9);
+
+  scroll_bar->setValue(scroll_bar->maximum());
+  EXPECT_NEAR(axis_.range().high(), 1000, 1e-9);
+  EXPECT_EQ(scroll_bar->value(), scroll_bar->maximum());
+  pane_->plot().DeleteAllLines();
 }
 
 TEST_F(GraphMouseTest, AConstantValueIsInTheMiddleOfAScale) {

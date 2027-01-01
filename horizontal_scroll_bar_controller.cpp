@@ -2,8 +2,12 @@
 
 #include "graph_qt/graph_axis.h"
 
-#include <QScrollBar>
 #include <QScopedValueRollback>
+#include <QScrollBar>
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
 
 namespace views {
 
@@ -12,8 +16,11 @@ namespace {
 // Advance on 10% of the view range on each scroll.
 const int kScrollPageStep = 10;
 
+// A short view of a long history has more steps than an int can count.
+constexpr double kMaxScrollRange = 1e9;
+
 bool IsZero(double value) {
-  return abs(value) < std::numeric_limits<double>::epsilon();
+  return std::abs(value) < std::numeric_limits<double>::epsilon();
 }
 
 }  // namespace
@@ -47,9 +54,13 @@ void HorizontalScrollBarController::SetScrollRange(const GraphRange& range) {
 
   scroll_range_ = range;
 
+  UpdateScrollBar();
+}
+
+void HorizontalScrollBarController::UpdateScrollBar() {
   QScopedValueRollback<bool> updating(updating_, true);
 
-  auto view_range = axis_.range();
+  const GraphRange& view_range = axis_.range();
   if (view_range.empty() || scroll_range_.empty()) {
     scroll_bar_.setRange(0, 0);
     return;
@@ -71,8 +82,15 @@ void HorizontalScrollBarController::OnScroll(int pos) {
     return;
   }
 
-  QScopedValueRollback<bool> updating(updating_, true);
-  axis_.SetRange(view_range);
+  {
+    QScopedValueRollback<bool> updating(updating_, true);
+    axis_.SetRange(view_range);
+  }
+
+  // The axis shortens a range that has too many points.
+  if (axis_.range() != view_range) {
+    UpdateScrollBar();
+  }
 }
 
 GraphRange HorizontalScrollBarController::CalculateViewRange(int pos) const {
@@ -92,10 +110,7 @@ void HorizontalScrollBarController::OnViewRangeChanged() {
     return;
   }
 
-  QScopedValueRollback<bool> updating(updating_, true);
-
-  int pos = CalculateScrollPos();
-  scroll_bar_.setValue(pos);
+  UpdateScrollBar();
 }
 
 int HorizontalScrollBarController::CalculateScrollRange() const {
@@ -105,8 +120,9 @@ int HorizontalScrollBarController::CalculateScrollRange() const {
     return 0;
   }
 
-  return static_cast<int>((scroll_range_.delta() - view_range.delta()) /
-                          scroll_step_);
+  return static_cast<int>(
+      std::clamp((scroll_range_.delta() - view_range.delta()) / scroll_step_,
+                 0.0, kMaxScrollRange));
 }
 
 int HorizontalScrollBarController::CalculateScrollPos() const {
@@ -117,9 +133,9 @@ int HorizontalScrollBarController::CalculateScrollPos() const {
     return 0;
   }
 
-  return static_cast<int>(scroll_bar_.maximum() *
-                          (view_range.low() - scroll_range_.low()) /
-                          scroll_delta);
+  const double pos = scroll_bar_.maximum() *
+                     (view_range.low() - scroll_range_.low()) / scroll_delta;
+  return static_cast<int>(std::lround(std::clamp(pos, 0.0, kMaxScrollRange)));
 }
 
 }  // namespace views

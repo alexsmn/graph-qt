@@ -19,9 +19,11 @@ class HorizontalScrollBarController {
 
  private:
   int CalculateScrollRange() const;
-  // The result can be out of range, but Qt will clamp it.
   int CalculateScrollPos() const;
   GraphRange CalculateViewRange(int pos) const;
+
+  // Sets the range and the position of the scroll bar to those of the axis.
+  void UpdateScrollBar();
 
   void OnViewRangeChanged();
   void OnScroll(int pos);
