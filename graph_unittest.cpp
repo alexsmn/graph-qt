@@ -828,8 +828,9 @@ TEST(TickTest, TheFirstTickIsAtOrBeforeTheEdge) {
   for (const GraphRange& range :
        {GraphRange{-95, 5}, GraphRange{5, 105},
         GraphRange{-1e9 - 7, -1e9, GraphRange::TIME}}) {
-    EXPECT_LE(graph.GetTicks(range).front(),
-              graph.horizontal_axis().ConvertScreenToValue(0));
+    // First: it sets the range that the next line asks about.
+    const std::vector<double> ticks = graph.GetTicks(range);
+    EXPECT_LE(ticks.front(), graph.horizontal_axis().ConvertScreenToValue(0));
   }
 }
 
